@@ -101,6 +101,10 @@ services:
       semantic:
         condition: service_started
     environment:
+      # The lab security profile (specification 7, R-SEC-3, decision D-69): a None endpoint and anonymous users, so
+      # that the unchanged clients and samples connect. The process runs the production profile when this is unset
+      # (since M5.7); the production profile of this stack comes with M5.9.
+      DWIS_PROFILE: lab
       DWIS__RealTime__SemanticAddress: http://semantic:8081
       DWIS__RealTime__EndpointUrl: opc.tcp://localhost:48030
       # The hub role (M5.3, specification 6): off while HUB_URL is empty; hub.sh sets it to the hub of the profile below.
@@ -189,6 +193,7 @@ services:
       hub:
         condition: service_started
     environment:
+      DWIS_PROFILE: lab
       DWIS__RealTime__SemanticAddress: http://semantic-b:8081
       DWIS__RealTime__EndpointUrl: opc.tcp://localhost:48031
       DWIS__RealTime__Hub__Url: http://hub:8080/blackboard/applications
