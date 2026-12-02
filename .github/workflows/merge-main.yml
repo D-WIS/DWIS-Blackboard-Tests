@@ -4,8 +4,12 @@ on:
     branches: [main]
   repository_dispatch:
     types: [semantic-edge, realtime-edge]
-  schedule:
-    - cron: "0 2 * * *"
+  # The nightly run (the suites again plus the performance suite) is switched off from 2 December 2026 until the end of
+  # the project (decision D-70 of the design repository): no GitHub plan covers its minutes. Until then the performance
+  # suite runs on the owner's machine after a significant change (perf/README.md). To bring the nightly back, restore
+  # the two lines below; the performance step further down runs on the schedule event and needs no change.
+  # schedule:
+  #   - cron: "0 2 * * *"
   workflow_dispatch:
 permissions:
   contents: read
