@@ -22,9 +22,28 @@ dotnet run --project perf/DWIS.Blackboard.Perf -c Release -- --endpoint opc.tcp:
 
 A short check: `--duration 00:00:40 --warmup 00:00:05 --interference-start 5 --interference-manifests 4 --interference-settle 8`. Every option is in `appsettings.json` next to the exe; the command line overrides it.
 
-The merge workflow runs it nightly after the replication tests (the hub role on, as on a rig) and keeps the report 30 days with the other results (`suite-results-{run}`). The thresholds were set for a laptop: a runner that misses them by a little is a number to read, not a bug.
+The merge workflow ran it nightly after the replication tests (the hub role on, as on a rig) from 26 November to 1 December 2026 and kept the report 30 days with the other results (`suite-results-{run}`). The schedule is switched off since 2 December 2026 until the end of the project (decision D-70 of the design repository: no GitHub plan covers the minutes); the step is still in the workflow and comes back with the two commented lines of its `schedule` trigger. The thresholds were set for a laptop: a runner that misses them by a little is a number to read, not a bug.
+
+**Until the nightly is back, run the suite here after a significant change** to the real-time process or the semantic service (a change on the write path, the injection, the query diffs, the hub role, the inference), before the pull request is merged, and put the thresholds line of `report.txt` in the pull request:
+
+```bash
+FUSEKI_TAG=edge SEMANTIC_TAG=edge REALTIME_TAG=edge docker compose -f compose/compose.yaml pull
+```
+
+```bash
+FUSEKI_TAG=edge SEMANTIC_TAG=edge REALTIME_TAG=edge compose/hub.sh --no-build
+```
+
+```bash
+dotnet run --project perf/DWIS.Blackboard.Perf -c Release -- --endpoint opc.tcp://127.0.0.1:48030 --interference true --report TestResults/perf
+```
+
+The first two lines start the stack with the hub role on, as the nightly had it (to measure a change before its image exists, build it with `REALTIME_SOURCE` or `SEMANTIC_SOURCE` and drop `--no-build`); `docker compose -f compose/compose.yaml --profile bridge --profile hub down -v` stops it afterwards. Read the per-phase lines, not only the exit code: one cluster of slow samples in every writer at once in one 10 s window is a pause of the process or of the machine, a slow phase in one writer only is that writer's manifest.
 
 ## Numbers
+
+On the GitHub runner (the nightly, the same `edge` images every night, nothing merged after 28 November 2026): green on 28, 29 and 30 November with worst p99 3.3 to 4.7 ms and worst max 14.5 to 18.9 ms, the remove phase the heaviest every time (p99 7 to 13 ms); red on 1 December with worst p99 4.7 ms and worst max 66 ms: one stall of about 66 ms in the first seconds of the remove phase, 26 to 30 samples over 20 ms in every writer and the reader in the same 10 s window and none anywhere else. Every session at once is the signature of a pause of the whole real-time process (its garbage collector) or of the runner, not of a change in the code; the run had also started sixteen hours late, a sign of a busy runner pool.
+
 
 26 November 2026, the owner's laptop (14 cores, Docker Desktop), the hub profile up (the hub role on, a second Blackboard receiving every manifest), the edge images of that day. Five writers at 50 writes/s each (three variables), a reader at 10 reads/s, three minutes; the interference at 30 s: 5 registered queries, 30 manifests one per second, removed one per second, settle 30 s. Writer 0 of five (the five are alike within a millisecond); latency in ms.
 
