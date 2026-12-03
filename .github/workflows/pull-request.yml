@@ -49,10 +49,9 @@ jobs:
 
       - name: Validate the compose files
         run: |
-          shopt -s nullglob
-          files=(compose/*.yaml compose/*.yml ./compose.y*ml)
-          if [ ${#files[@]} -eq 0 ]; then echo "No compose files yet."; exit 0; fi
-          for f in "${files[@]}"; do echo "== $f"; docker compose -f "$f" config --quiet; done
+          # production.yaml is an override (M5.9): it is only valid on top of compose.yaml.
+          echo "== compose/compose.yaml"; docker compose -f compose/compose.yaml config --quiet
+          echo "== compose/compose.yaml with compose/production.yaml"; docker compose -f compose/compose.yaml -f compose/production.yaml config --quiet
       - name: The shipped closure of the vocabulary and the units is current (M5.6, decision D-47)
         if: hashFiles('tools/closure/make-closure.py') != ''
         run: |
