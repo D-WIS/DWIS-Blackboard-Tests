@@ -3,6 +3,12 @@
 //
 //   dotnet run --project tools/conformance -- --endpoint opc.tcp://host:48030 [--manifests DIR] [--manifest FILE]...
 //                                             [--report-json FILE] [--report FILE]
+//                                             [--certificate FILE --key FILE --trust FILE --user NAME --password-file FILE]
+//
+// Against a production profile (M5.9, specification section 7): --certificate and --key name the suite's own application
+// certificate as a PEM pair (the process must hold it in its trusted store), --trust the deployment certificate the
+// suite accepts as the server's, --user and --password-file the user name and the file with its password; the suite
+// then takes the best SignAndEncrypt endpoint. Without them it connects as the lab profile allows: no security, anonymous.
 //
 // --manifests names a folder with one folder per manifest (manifest.json and, when there is one, expected-report.json
 // whose "status" 400 says the service refuses it, and a 5xx that the service itself fails on it, so the manifest is
@@ -18,17 +24,27 @@ string? manifestsFolder = null;
 var manifestFiles = new List<string>();
 string? reportJson = null;
 string? reportText = null;
+string? certificateFile = null;
+string? keyFile = null;
+string? trustFile = null;
+string? user = null;
+string? passwordFile = null;
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
     {
         case "--endpoint": endpoint = args[++i]; break;
+        case "--certificate": certificateFile = args[++i]; break;
+        case "--key": keyFile = args[++i]; break;
+        case "--trust": trustFile = args[++i]; break;
+        case "--user": user = args[++i]; break;
+        case "--password-file": passwordFile = args[++i]; break;
         case "--manifests": manifestsFolder = args[++i]; break;
         case "--manifest": manifestFiles.Add(args[++i]); break;
         case "--report-json": reportJson = args[++i]; break;
         case "--report": reportText = args[++i]; break;
         case "--help" or "-h":
-            Console.WriteLine("dotnet run --project tools/conformance -- --endpoint opc.tcp://host:48030 [--manifests DIR] [--manifest FILE]... [--report-json FILE] [--report FILE]");
+            Console.WriteLine("dotnet run --project tools/conformance -- --endpoint opc.tcp://host:48030 [--manifests DIR] [--manifest FILE]... [--report-json FILE] [--report FILE] [--certificate FILE --key FILE --trust FILE --user NAME --password-file FILE]");
             return 0;
         default:
             Console.Error.WriteLine($"unknown option {args[i]}");
@@ -40,6 +56,13 @@ if (endpoint is null)
     Console.Error.WriteLine("--endpoint is required");
     return 2;
 }
+var credentialOptions = new[] { certificateFile, keyFile, trustFile, user, passwordFile };
+if (credentialOptions.Any(o => o is not null) && credentialOptions.Any(o => o is null))
+{
+    Console.Error.WriteLine("--certificate, --key, --trust, --user and --password-file go together");
+    return 2;
+}
+var credentials = certificateFile is null ? null : Credentials.Load(certificateFile, keyFile!, trustFile!, user!, passwordFile!);
 
 var manifests = new List<ManifestCase>();
 if (manifestsFolder is not null)
@@ -76,12 +99,12 @@ void Print(Check check)
 }
 
 var ranAt = DateTime.UtcNow;
-Console.WriteLine($"conformance suite against {endpoint}, {manifests.Count} manifest(s) plus the suite's own, {ranAt:yyyy-MM-dd HH:mm:ss} UTC");
+Console.WriteLine($"conformance suite against {endpoint}{(credentials is null ? " (no security, anonymous)" : $" (SignAndEncrypt, user {credentials.User})")}, {manifests.Count} manifest(s) plus the suite's own, {ranAt:yyyy-MM-dd HH:mm:ss} UTC");
 bool passed;
 IReadOnlyList<Check> checks;
 try
 {
-    using var blackboard = Blackboard.Connect(endpoint);
+    using var blackboard = Blackboard.Connect(endpoint, credentials);
     var suite = new Suite(blackboard, manifests, Print);
     passed = suite.Run();
     checks = suite.Checks;

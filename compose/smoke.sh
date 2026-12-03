@@ -78,6 +78,10 @@ until curl -sf "${SEMANTIC}/health" > /dev/null; do
   sleep 2
 done
 curl -sS --fail "${SEMANTIC}/vocabulary"; echo
+# T-SEC-5 (M5.9): the lab profile says so in the log of both processes (the production profile is checked by production.sh).
+docker compose logs --no-log-prefix semantic | grep -q "LAB PROFILE: no security" || { echo "the semantic service did not announce the lab profile (T-SEC-5)"; exit 1; }
+docker compose logs --no-log-prefix realtime | grep -q "LAB PROFILE: no security" || { echo "the real-time process did not announce the lab profile (T-SEC-5)"; exit 1; }
+echo "lab profile announced by both processes (T-SEC-5)"
 
 # A field of the indented report JSON, by name: "accepted": true, "errors": 1, "manifestId": "x/y".
 field() {

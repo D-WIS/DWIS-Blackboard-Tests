@@ -165,6 +165,24 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials (M5.9)"
+        if: hashFiles('fuseki/Dockerfile') != ''
+        env:
+          SEMANTIC_TAG: edge
+          REALTIME_TAG: edge
+          FUSEKI_TAG: ${{ steps.fuseki.outputs.tag }}
+        # The lab stack is stopped and its volumes removed first (a lab certificate, a store without the password); the
+        # secrets are made on the spot (compose/make-secrets.sh), the checks run from a curl container on the network.
+        run: |
+          docker compose -f compose/compose.yaml --profile bridge --profile hub down -v
+          ./compose/production.sh --no-build --down
+      - name: Upload the production profile results
+        if: always() && hashFiles('fuseki/Dockerfile') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: production-results
+          path: TestResults/production
+          if-no-files-found: ignore
       - name: Fuseki and service logs on failure
         if: failure() && hashFiles('fuseki/Dockerfile') != ''
         run: |

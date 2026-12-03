@@ -137,6 +137,12 @@ CMD []
 ## jena-6.2.0), unchanged. Image: digiwells/dwis.blackboard.fuseki (decision D-28).
 ## Build: docker build --build-arg JENA_VERSION=6.2.0 -t digiwells/dwis.blackboard.fuseki:dev .
 
+## The fixes Alpine shipped after the base tag was cut (busybox, openssl, ...): the scan of the merge workflow fails on
+## them otherwise (Trivy, HIGH and CRITICAL with a fix available), and the runtime stage installs nothing else.
+USER root
+RUN apk upgrade --no-cache
+USER $JENA_USER
+
 COPY --chown=${JENA_UID}:${JENA_GID} config/ ${FUSEKI_DIR}/config/
 
 ## The datasets of specification 3.7 and Appendix C.8: /dwis (TDB2, union default graph)

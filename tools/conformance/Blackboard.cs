@@ -5,9 +5,11 @@ using Opc.Ua.Configuration;
 namespace DWIS.Blackboard.Conformance;
 
 /// <summary>
-/// The endpoint under test, seen through a plain session of the OPC Foundation stack with the old client's transport
-/// quotas, no security and an anonymous user (the lab profile; credentials come with a later version). The
-/// <c>DDHubServer</c> object is found by browse name under <c>Objects</c> (D-57), its methods as its children.
+/// The endpoint under test, seen through a session of the OPC Foundation stack with the old client's transport
+/// quotas: no security and an anonymous user against the lab profile, or, with <see cref="Credentials"/> (M5.9), the
+/// best <c>SignAndEncrypt</c> endpoint with the suite's own certificate and a user name and password, as a production
+/// profile asks. The <c>DDHubServer</c> object is found by browse name under <c>Objects</c> (D-57), its methods as its
+/// children.
 /// </summary>
 public sealed class Blackboard : IDisposable
 {
@@ -26,29 +28,44 @@ public sealed class Blackboard : IDisposable
     /// <summary>The method nodes by name, once found.</summary>
     public Dictionary<string, ReferenceDescription> Methods { get; } = new(StringComparer.Ordinal);
 
-    public static Blackboard Connect(string endpointUrl)
+    public static Blackboard Connect(string endpointUrl) => Connect(endpointUrl, null);
+
+    /// <summary>Connects with credentials (a production profile) or without (the lab profile).</summary>
+    public static Blackboard Connect(string endpointUrl, Credentials? credentials)
     {
+        const string productUri = "https://github.com/D-WIS/DWIS-Blackboard-Tests";
+        var quotas = new TransportQuotas
+        {
+            OperationTimeout = 600_000,
+            MaxStringLength = 16 * 1024 * 1024,
+            MaxByteStringLength = 16 * 1024 * 1024,
+            MaxArrayLength = 65535,
+            MaxMessageSize = 16 * 1024 * 1024,
+            MaxBufferSize = 65535,
+            ChannelLifetime = 300_000,
+            SecurityTokenLifetime = 3_600_000,
+        };
+        var pkiRoot = Path.Combine(Path.GetTempPath(), "dwis-blackboard-conformance", "pki");
         var application = new ApplicationInstance { ApplicationName = "DWIS Blackboard conformance suite", ApplicationType = ApplicationType.Client };
-        var configuration = application.Build("urn:d-wis:blackboard:conformance", "https://github.com/D-WIS/DWIS-Blackboard-Tests")
-            .SetTransportQuotas(new TransportQuotas
-            {
-                OperationTimeout = 600_000,
-                MaxStringLength = 16 * 1024 * 1024,
-                MaxByteStringLength = 16 * 1024 * 1024,
-                MaxArrayLength = 65535,
-                MaxMessageSize = 16 * 1024 * 1024,
-                MaxBufferSize = 65535,
-                ChannelLifetime = 300_000,
-                SecurityTokenLifetime = 3_600_000,
-            })
-            .AsClient()
-            .AddSecurityConfiguration("CN=DWIS Blackboard conformance suite", Path.Combine(Path.GetTempPath(), "dwis-blackboard-conformance", "pki"))
-            .SetAutoAcceptUntrustedCertificates(true)
-            .Create().GetAwaiter().GetResult();
-        application.CheckApplicationInstanceCertificate(true, 0).GetAwaiter().GetResult();
-        var endpoint = CoreClientUtils.SelectEndpoint(configuration, endpointUrl, useSecurity: false);
+        ApplicationConfiguration configuration;
+        if (credentials is null)
+        {
+            configuration = application.Build("urn:d-wis:blackboard:conformance", productUri)
+                .SetTransportQuotas(quotas)
+                .AsClient()
+                .AddSecurityConfiguration("CN=DWIS Blackboard conformance suite", pkiRoot)
+                .SetAutoAcceptUntrustedCertificates(true)
+                .Create().GetAwaiter().GetResult();
+            application.CheckApplicationInstanceCertificate(true, 0).GetAwaiter().GetResult();
+        }
+        else
+        {
+            configuration = credentials.Configure(application, productUri, quotas, pkiRoot);
+        }
+        var endpoint = CoreClientUtils.SelectEndpoint(configuration, endpointUrl, useSecurity: credentials is not null);
         var configured = new ConfiguredEndpoint(null, endpoint, EndpointConfiguration.Create(configuration));
-        var session = Session.Create(configuration, configured, false, "conformance", 120_000, new UserIdentity(new AnonymousIdentityToken()), null).GetAwaiter().GetResult();
+        var identity = credentials is null ? new UserIdentity(new AnonymousIdentityToken()) : credentials.Identity();
+        var session = Session.Create(configuration, configured, false, "conformance", 120_000, identity, null).GetAwaiter().GetResult();
         return new Blackboard(session);
     }
 

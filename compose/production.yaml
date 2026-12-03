@@ -1,0 +1,56 @@
+# The production security profile of the stack (M5.9, Tests #36; specification section 7, Appendix E.3, decisions D-66
+# to D-69, D-72 and D-73), as an override of compose.yaml:
+#
+#   docker compose -f compose.yaml -f production.yaml up -d      after ./make-secrets.sh
+#   ./production.sh                                             all of it plus the security checks (T-SEC-1 to T-SEC-5)
+#
+# The three containers take the one deployment certificate of compose/secrets/ (make-secrets.sh): the real-time process
+# serves SignAndEncrypt only, with the users file and nothing accepted on trust (the tools' certificate is in its trusted
+# store); the semantic service serves TLS on both ports with the client certificate required and reaches the store over
+# HTTPS with the password; Fuseki serves HTTPS from the keystore and asks the password for everything. Nothing is
+# published but the OPC UA endpoint on localhost:48030: the HTTP API, the gRPC service and the store are reachable on the
+# stack's network only (the checks of production.sh run from a curl container there). Fuseki keeps serving plain HTTP on
+# its first port inside the network (Fuseki Main has no switch to turn it off), password-protected like the rest.
+
+services:
+  fuseki:
+    command: ["--config", "/fuseki/config/dwis.ttl", "--https=/secrets/https.json", "--httpsPort=3043", "--passwd=/secrets/passwd", "--auth=basic"]
+    ports: !reset []
+    volumes:
+      - ./secrets/fuseki:/secrets:ro
+    healthcheck:
+      # The password protects $/ping too (D-72); busybox wget takes it in the URL.
+      test: ["CMD-SHELL", "wget -q -O /dev/null \"http://dwis-semantic:$$(sed 's/^[^:]*: *//' /secrets/passwd)@localhost:3030/$$/ping\""]
+
+  vocabulary:
+    environment:
+      FUSEKI_URL: https://fuseki:3043
+      FUSEKI_CA: /secrets/deployment.crt
+      FUSEKI_USER: dwis-semantic
+      FUSEKI_PASSWORD_FILE: /secrets/store-password
+    volumes:
+      - ./secrets:/secrets:ro
+
+  semantic:
+    environment:
+      DWIS_PROFILE: production
+      DWIS__Semantic__Certificate__File: /secrets/deployment.crt
+      DWIS__Semantic__Certificate__KeyFile: /secrets/deployment.key
+      DWIS__Store__BaseUrl: https://fuseki:3043/
+      DWIS__Store__Username: dwis-semantic
+      DWIS__Store__PasswordFile: /secrets/store-password
+    volumes:
+      - ./secrets:/secrets:ro
+    ports: !reset []
+
+  realtime:
+    environment:
+      DWIS_PROFILE: production
+      DWIS__RealTime__SemanticAddress: https://semantic:8081
+      DWIS__RealTime__Certificate__File: /secrets/deployment.crt
+      DWIS__RealTime__Certificate__KeyFile: /secrets/deployment.key
+      DWIS__RealTime__Users__File: /secrets/users.json
+    volumes:
+      - ./secrets:/secrets:ro
+      # The tools' certificate as a trusted peer (E.3: nothing auto-accepted); the rest of the PKI stays in the volume.
+      - ./secrets/trusted:/app/pki/trusted/certs:ro
