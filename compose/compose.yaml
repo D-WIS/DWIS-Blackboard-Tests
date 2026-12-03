@@ -17,7 +17,9 @@
 # pushed by the merge workflow of DWIS-Blackboard-RealTime), built from REALTIME_SOURCE the same way.
 # The Fuseki image is digiwells/dwis.blackboard.fuseki (FUSEKI_TAG, default dev, built from ../fuseki;
 # the merge workflow of this repository pushes edge). `docker compose pull` fetches the published tags
-# instead of building.
+# instead of building. The vocabulary image digiwells/dwis.blackboard.vocabulary (vocabulary/Dockerfile, pushed
+# by the merge workflow too) carries the files the vocabulary service below mounts, for a stack elsewhere (the
+# DevKit's lab-in-a-box, M5.11); this stack keeps the mounts so that an edit of the fixtures loads without a rebuild.
 
 name: dwis-blackboard
 
