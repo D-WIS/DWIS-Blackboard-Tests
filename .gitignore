@@ -489,3 +489,5 @@ models/*_TTrace_*
 
 # The test broker's certificates and password file, made by compose/mqtt/make-certs.sh on every run.
 compose/mqtt/certs/
+# The secrets of the production profile of the stack, made by compose/make-secrets.sh on every run of production.sh (M5.9).
+compose/secrets/

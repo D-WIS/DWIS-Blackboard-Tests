@@ -15,9 +15,17 @@ CLOSURE="${VOCABULARY_CLOSURE:-on}"
 GRAPH="http://d-wis.org/vocabulary/${VERSION}"
 GRAPH_PARAM="$(printf '%s' "$GRAPH" | sed 's#:#%3A#g; s#/#%2F#g')"
 
+# The production profile of the stack (M5.9): Fuseki over HTTPS from the deployment certificate, a user and a password
+# (FUSEKI_CA, FUSEKI_USER, FUSEKI_PASSWORD_FILE); the password goes to curl through a config file, not an argument.
+CURL_CONFIG="$(mktemp)"
+: > "$CURL_CONFIG"
+[ -z "${FUSEKI_CA:-}" ] || printf 'cacert = "%s"\n' "$FUSEKI_CA" >> "$CURL_CONFIG"
+[ -z "${FUSEKI_USER:-}" ] || printf 'user = "%s:%s"\n' "$FUSEKI_USER" "$(cat "${FUSEKI_PASSWORD_FILE:?set FUSEKI_PASSWORD_FILE with FUSEKI_USER}")" >> "$CURL_CONFIG"
+fcurl() { curl -K "$CURL_CONFIG" "$@"; }
+
 echo "waiting for ${FUSEKI_URL}"
 i=0
-until curl -sf "${FUSEKI_URL}/\$/ping" > /dev/null; do
+until fcurl -sf "${FUSEKI_URL}/\$/ping" > /dev/null; do
   i=$((i + 1))
   [ "$i" -lt 60 ] || { echo "Fuseki did not answer in time"; exit 1; }
   sleep 2
@@ -27,7 +35,7 @@ method=PUT   # the first file replaces the graph, the others are appended
 for file in "${VOCABULARY_DIR}/DWISVocabulary.ttl" "${VOCABULARY_DIR}"/advancedDefinitions/*.ttl; do
   echo "${method} $(basename "$file") -> <${GRAPH}>"
   sed 's#http://ddhub\.no/#http://d-wis.org/#g' "$file" \
-    | curl -sS --fail -X "$method" -H 'Content-Type: text/turtle' --data-binary @- \
+    | fcurl -sS --fail -X "$method" -H 'Content-Type: text/turtle' --data-binary @- \
         "${FUSEKI_URL}/dwis/data?graph=${GRAPH_PARAM}" > /dev/null
   method=POST
 done
@@ -37,7 +45,7 @@ UNITS_GRAPH="http://d-wis.org/units/${VERSION}"
 UNITS_PARAM="$(printf '%s' "$UNITS_GRAPH" | sed 's#:#%3A#g; s#/#%2F#g')"
 echo "PUT unit-and-quantity-individuals.ttl -> <${UNITS_GRAPH}>"
 sed 's#http://ddhub\.no/#http://d-wis.org/#g' "${VOCABULARY_DIR}/unit-and-quantity-individuals.ttl" \
-  | curl -sS --fail -X PUT -H 'Content-Type: text/turtle' --data-binary @- \
+  | fcurl -sS --fail -X PUT -H 'Content-Type: text/turtle' --data-binary @- \
       "${FUSEKI_URL}/dwis/data?graph=${UNITS_PARAM}" > /dev/null
 
 # The closure (decision D-47): what the reasoner would derive about the schema and the individuals,
@@ -50,13 +58,13 @@ else
     file="${VOCABULARY_DIR}/closure/${pair%% *}"
     [ -f "$file" ] || { echo "the closure file ${file} is missing: run tools/closure/make-closure.py"; exit 1; }
     echo "POST closure/$(basename "$file") -> <$(printf '%s' "${pair#* }" | sed 's#%3A#:#g; s#%2F#/#g')>"
-    curl -sS --fail -X POST -H 'Content-Type: application/n-triples' --data-binary "@${file}" \
+    fcurl -sS --fail -X POST -H 'Content-Type: application/n-triples' --data-binary "@${file}" \
       "${FUSEKI_URL}/dwis/data?graph=${pair#* }" > /dev/null
   done
 fi
 
 query() {
-  curl -sS --fail -G "${FUSEKI_URL}/dwis/sparql" -H 'Accept: text/csv' --data-urlencode "query=$1" | tail -n 1 | tr -d '\r'
+  fcurl -sS --fail -G "${FUSEKI_URL}/dwis/sparql" -H 'Accept: text/csv' --data-urlencode "query=$1" | tail -n 1 | tr -d '\r'
 }
 
 count="$(query "SELECT (COUNT(*) AS ?n) WHERE { GRAPH <${GRAPH}> { ?s ?p ?o } }")"

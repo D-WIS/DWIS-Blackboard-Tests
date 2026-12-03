@@ -49,10 +49,9 @@ jobs:
 
       - name: Validate the compose files
         run: |
-          shopt -s nullglob
-          files=(compose/*.yaml compose/*.yml ./compose.y*ml)
-          if [ ${#files[@]} -eq 0 ]; then echo "No compose files yet."; exit 0; fi
-          for f in "${files[@]}"; do echo "== $f"; docker compose -f "$f" config --quiet; done
+          # production.yaml is an override (M5.9): it is only valid on top of compose.yaml.
+          echo "== compose/compose.yaml"; docker compose -f compose/compose.yaml config --quiet
+          echo "== compose/compose.yaml with compose/production.yaml"; docker compose -f compose/compose.yaml -f compose/production.yaml config --quiet
       - name: The shipped closure of the vocabulary and the units is current (M5.6, decision D-47)
         if: hashFiles('tools/closure/make-closure.py') != ''
         run: |
@@ -165,6 +164,24 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials (M5.9)"
+        if: hashFiles('fuseki/Dockerfile') != ''
+        env:
+          SEMANTIC_TAG: edge
+          REALTIME_TAG: edge
+          FUSEKI_TAG: ${{ steps.fuseki.outputs.tag }}
+        # The lab stack is stopped and its volumes removed first (a lab certificate, a store without the password); the
+        # secrets are made on the spot (compose/make-secrets.sh), the checks run from a curl container on the network.
+        run: |
+          docker compose -f compose/compose.yaml --profile bridge --profile hub down -v
+          ./compose/production.sh --no-build --down
+      - name: Upload the production profile results
+        if: always() && hashFiles('fuseki/Dockerfile') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: production-results
+          path: TestResults/production
+          if-no-files-found: ignore
       - name: Fuseki and service logs on failure
         if: failure() && hashFiles('fuseki/Dockerfile') != ''
         run: |
