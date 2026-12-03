@@ -79,8 +79,9 @@ until curl -sf "${SEMANTIC}/health" > /dev/null; do
 done
 curl -sS --fail "${SEMANTIC}/vocabulary"; echo
 # T-SEC-5 (M5.9): the lab profile says so in the log of both processes (the production profile is checked by production.sh).
-docker compose logs --no-log-prefix semantic | grep -q "LAB PROFILE: no security" || { echo "the semantic service did not announce the lab profile (T-SEC-5)"; exit 1; }
-docker compose logs --no-log-prefix realtime | grep -q "LAB PROFILE: no security" || { echo "the real-time process did not announce the lab profile (T-SEC-5)"; exit 1; }
+# Not grep -q: under pipefail a grep that stops at the first match makes docker compose logs fail on the closed pipe (seen in CI).
+docker compose logs --no-log-prefix semantic | grep "LAB PROFILE: no security" > /dev/null || { echo "the semantic service did not announce the lab profile (T-SEC-5)"; exit 1; }
+docker compose logs --no-log-prefix realtime | grep "LAB PROFILE: no security" > /dev/null || { echo "the real-time process did not announce the lab profile (T-SEC-5)"; exit 1; }
 echo "lab profile announced by both processes (T-SEC-5)"
 
 # A field of the indented report JSON, by name: "accepted": true, "errors": 1, "manifestId": "x/y".

@@ -63,8 +63,9 @@ until [ "$(ascert -o /dev/null -w '%{http_code}' https://semantic:8080/api/v1/he
   sleep 2
 done
 echo "waiting for the real-time process (its log says when it serves; the published port answers before that, it is Docker's)"
+# The greps on the logs read to the end: under pipefail a grep -q that stops at the first match makes docker compose logs fail on the closed pipe (seen in CI).
 i=0
-until compose logs --no-log-prefix realtime 2> /dev/null | grep -q "with the production profile"; do
+until compose logs --no-log-prefix realtime 2> /dev/null | grep "with the production profile" > /dev/null; do
   i=$((i + 1))
   [ "$i" -lt 60 ] || { echo "the real-time process did not start with the production profile in time"; exit 1; }
   sleep 2
@@ -95,9 +96,9 @@ code="$(ascert --max-time 120 -o /tmp/timeout.json -w '%{http_code}' -G https://
 echo "T-SEC-4 passed"
 
 echo "T-SEC-5: no lab announcement in the production logs"
-if compose logs --no-log-prefix semantic realtime | grep -q "LAB PROFILE"; then echo "a LAB PROFILE line in the production logs"; exit 1; fi
-compose logs --no-log-prefix semantic | grep -q "Production profile" || { echo "the semantic service did not announce the production profile"; exit 1; }
-compose logs --no-log-prefix realtime | grep -q "with the production profile" || { echo "the real-time process did not announce the production profile"; exit 1; }
+if compose logs --no-log-prefix semantic realtime | grep "LAB PROFILE" > /dev/null; then echo "a LAB PROFILE line in the production logs"; exit 1; fi
+compose logs --no-log-prefix semantic | grep "Production profile" > /dev/null || { echo "the semantic service did not announce the production profile"; exit 1; }
+compose logs --no-log-prefix realtime | grep "with the production profile" > /dev/null || { echo "the real-time process did not announce the production profile"; exit 1; }
 echo "T-SEC-5 passed"
 
 cd ..
