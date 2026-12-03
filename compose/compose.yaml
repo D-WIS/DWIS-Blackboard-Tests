@@ -74,6 +74,9 @@ services:
         condition: service_completed_successfully
     environment:
       # Specification section 8, layer 4: DWIS__Section__Key.
+      # The lab security profile (specification 7, decision D-69): plain HTTP on both ports and towards the store. The
+      # service runs the production profile (TLS, a client certificate, a store password) when this is unset, M5.8.
+      DWIS_PROFILE: lab
       DWIS__Store__BaseUrl: http://fuseki:3030/
       DWIS__Vocabulary__Version: ${VOCABULARY_VERSION:-2026-10-14}
       DWIS__Validation__PolicyFile: /config/validation-policy.json
@@ -173,6 +176,7 @@ services:
       vocabulary-b:
         condition: service_completed_successfully
     environment:
+      DWIS_PROFILE: lab
       DWIS__Store__BaseUrl: http://fuseki-b:3030/
       DWIS__Vocabulary__Version: ${VOCABULARY_VERSION:-2026-10-14}
       DWIS__Validation__PolicyFile: /config/validation-policy.json
