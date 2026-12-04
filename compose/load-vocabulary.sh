@@ -79,4 +79,11 @@ echo "vocabulary graph <${GRAPH}>: ${count} triples; units graph <${UNITS_GRAPH}
 [ "$legacy" = "false" ] || { echo "http://ddhub.no/ IRIs remain after translation (T-SEM-4)"; exit 1; }
 [ "$bar" = "true" ] || { echo "the unit individual Bar is missing or untyped"; exit 1; }
 [ "$CLOSURE" = "off" ] || [ "$closed" = "true" ] || { echo "the closure markers are missing after the load"; exit 1; }
+
+# The vocabulary image (vocabulary/Dockerfile, M5.11) carries the validation policy too: with POLICY_DIR naming a
+# folder a stack mounts, the policy is copied there for the semantic service.
+if [ -n "${POLICY_DIR:-}" ]; then
+  cp "${VOCABULARY_DIR}/validation-policy.json" "${POLICY_DIR}/validation-policy.json"
+  echo "validation policy copied to ${POLICY_DIR}/validation-policy.json"
+fi
 echo "vocabulary and units loaded"
