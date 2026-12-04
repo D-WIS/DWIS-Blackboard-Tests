@@ -14,6 +14,9 @@ COPY compose/load-vocabulary.sh /load-vocabulary.sh
 # /config is where a stack mounts the folder the policy is copied to; made here so that a named volume mounted
 # there belongs to the loader's user.
 RUN chmod -R a+rX /vocabulary && chmod a+r /load-vocabulary.sh && mkdir -p /config && chown curl_user:curl_group /config
+# The fixes Alpine shipped after the curl base tag was cut (busybox, krb5, ...): the scan of the workflows fails on them
+# otherwise (Trivy, HIGH and CRITICAL with a fix available), as for the Fuseki image.
+RUN apk upgrade --no-cache
 USER curl_user
 ENV FUSEKI_URL=http://fuseki:3030 \
     VOCABULARY_DIR=/vocabulary \
