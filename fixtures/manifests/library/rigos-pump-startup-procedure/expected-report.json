@@ -1,16 +1,16 @@
 {
   "status": 200,
   "manifestId": "PumpStartupManifestPWDa:/pumpstartupmanifest",
-  "accepted": false,
+  "accepted": true,
   "vocabularyVersion": "2026-10-14",
   "counts": {
-    "errors": 2,
-    "warnings": 6,
+    "errors": 0,
+    "warnings": 5,
     "infos": 2
   },
   "live": {
     "core": true,
-    "rest": false
+    "rest": true
   },
   "findings": [
     {
@@ -22,20 +22,11 @@
     {
       "stage": "preprocessing",
       "severity": "warning",
-      "code": "domain-mismatch",
-      "message": "<http://d-wis.org/PumpStartupManifestPWDa:/PumpStartupRecommendedProcedureParameters#01> uses <http://d-wis.org/HasDynamicValue> but is not a DrillingDataPoint (it is Advice, DrillingStandardProcedureAdvice, JSonDataType).",
+      "code": "disjoint-classes",
+      "message": "<http://d-wis.org/PumpStartupManifestPWDa:/PumpStartupRecommendedProcedureParameters#01> is asserted to be both a DrillingStandardProcedureAdvice and a Advice, which are disjoint.",
       "focus": "http://d-wis.org/PumpStartupManifestPWDa:/PumpStartupRecommendedProcedureParameters#01",
-      "path": "http://d-wis.org/HasDynamicValue",
-      "value": "http://d-wis.org/DrillingDataPoint"
-    },
-    {
-      "stage": "preprocessing",
-      "severity": "warning",
-      "code": "domain-mismatch",
-      "message": "<http://d-wis.org/PumpStartupManifestPWDa:/PumpStartupRecommendedProcedureParameters#01> uses <http://d-wis.org/IsRelatedToDrillingProcedure> but is not a DrillingDataPoint (it is Advice, DrillingStandardProcedureAdvice, JSonDataType).",
-      "focus": "http://d-wis.org/PumpStartupManifestPWDa:/PumpStartupRecommendedProcedureParameters#01",
-      "path": "http://d-wis.org/IsRelatedToDrillingProcedure",
-      "value": "http://d-wis.org/DrillingDataPoint"
+      "path": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+      "value": "http://d-wis.org/DrillingStandardProcedureAdvice, http://d-wis.org/Advice"
     },
     {
       "stage": "preprocessing",
@@ -72,24 +63,6 @@
       "focus": "http://d-wis.org/PumpStartupManifestPWDa:/Variables/PumpStartupManifestPWDa:.PumpStartupRecommendedProcedureParameters_validitySignal",
       "path": "http://d-wis.org/HasUnitOfMeasure",
       "source": "http://d-wis.org/shapes/DrillingSignalShape"
-    },
-    {
-      "stage": "preprocessing",
-      "severity": "error",
-      "code": "unknown-class",
-      "message": "Class <http://ddhub.no/Advice> is not in the vocabulary.",
-      "focus": "http://d-wis.org/PumpStartupManifestPWDa:/PumpStartupRecommendedProcedureParameters#01",
-      "path": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
-      "value": "http://ddhub.no/Advice"
-    },
-    {
-      "stage": "preprocessing",
-      "severity": "error",
-      "code": "unknown-class",
-      "message": "Class <http://ddhub.no/JSonDataType> is not in the vocabulary.",
-      "focus": "http://d-wis.org/PumpStartupManifestPWDa:/PumpStartupRecommendedProcedureParameters#01",
-      "path": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
-      "value": "http://ddhub.no/JSonDataType"
     },
     {
       "stage": "preprocessing",

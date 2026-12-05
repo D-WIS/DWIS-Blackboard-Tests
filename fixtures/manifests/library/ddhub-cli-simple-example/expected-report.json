@@ -5,8 +5,8 @@
   "vocabularyVersion": "2026-10-14",
   "counts": {
     "errors": 0,
-    "warnings": 36,
-    "infos": 21
+    "warnings": 38,
+    "infos": 20
   },
   "live": {
     "core": true,
@@ -18,6 +18,20 @@
       "severity": "info",
       "code": "belongs-to-class-used",
       "message": "38 references use BelongsToClass, the deprecated form of a class assertion; rdf:type is preferred."
+    },
+    {
+      "stage": "preprocessing",
+      "severity": "warning",
+      "code": "duplicate-id",
+      "message": "Unique name 'DownholePressure' appears 2 times among the injected nodes; the first entry is kept.",
+      "focus": "DownholePressure"
+    },
+    {
+      "stage": "preprocessing",
+      "severity": "warning",
+      "code": "duplicate-id",
+      "message": "Variable id 'DownholePressure' appears 2 times among the provided variables; the first entry is kept.",
+      "focus": "DownholePressure"
     },
     {
       "stage": "preprocessing",
@@ -377,13 +391,6 @@
       "code": "validity-flag-added",
       "message": "Validity flag 'DownholeECD_validitySignal' added for variable 'DownholeECD'.",
       "focus": "DownholeECD"
-    },
-    {
-      "stage": "preprocessing",
-      "severity": "info",
-      "code": "validity-flag-added",
-      "message": "Validity flag 'DownholePressure_validitySignal' added for variable 'DownholePressure'.",
-      "focus": "DownholePressure"
     },
     {
       "stage": "preprocessing",
