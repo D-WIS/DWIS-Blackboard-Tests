@@ -8,8 +8,12 @@
 #   T-SEC-5  no "LAB PROFILE" line in the logs of the production profile (the lab's line is checked by smoke.sh);
 # then from this machine, when the solution is built:
 #   T-SEC-1  the security tests of the compatibility project over the wire (no None endpoint, anonymous and a wrong
-#            password refused, a stranger's certificate refused, the listed user accepted), and
-#   T-MOD-1  the conformance suite with the tools' certificate and the user "conformance" over SignAndEncrypt.
+#            password refused, a stranger's certificate refused, the listed user accepted),
+#   T-SEC-3  the same class (M6.6, D-82): the user "other" may not inject, update, delete or write ProviderA's
+#            manifest, bound to "conformance" in the providers file; "conformance" may; each changes its own
+#            provider and not the other's; a provider not in the file is changed by nobody; and
+#   T-MOD-1  the conformance suite with the tools' certificate and the user "conformance" over SignAndEncrypt, with
+#            "other" as its second user for C-13 (provider isolation).
 # Used by CI after the lab suites, and by hand.
 #   ./production.sh              keep the stack running afterwards
 #   ./production.sh --down       stop it and remove the volumes at the end
@@ -104,7 +108,7 @@ echo "T-SEC-5 passed"
 cd ..
 tests=tests/DWIS.Blackboard.Compatibility.Tests/bin/Release/net10.0/DWIS.Blackboard.Compatibility.Tests.dll
 if [ -f "$tests" ]; then
-  echo "T-SEC-1: the security tests over the wire"
+  echo "T-SEC-1 and T-SEC-3: the security tests over the wire"
   # The secrets folder as an absolute path in the platform's own form: the xUnit runner runs the tests from the assembly's folder.
   DWIS_REALTIME_ENDPOINT=opc.tcp://127.0.0.1:48030 DWIS_SECRETS="$secrets_host" \
     dotnet "$tests" -class DWIS.Blackboard.Compatibility.Tests.SecurityTests -result-trx TestResults/production/security.trx
@@ -113,10 +117,11 @@ else
 fi
 suite=tools/conformance/bin/Release/net10.0/DWIS.Blackboard.Conformance.dll
 if [ -f "$suite" ]; then
-  echo "the conformance suite with credentials over SignAndEncrypt (T-MOD-1 in production)"
+  echo "the conformance suite with credentials over SignAndEncrypt (T-MOD-1 in production, C-13 with the second user)"
   dotnet "$suite" --endpoint opc.tcp://127.0.0.1:48030 --manifests fixtures/manifests/library \
     --certificate compose/secrets/tools.crt --key compose/secrets/tools.key --trust compose/secrets/deployment.crt \
     --user conformance --password-file compose/secrets/conformance-password \
+    --second-user other --second-password-file compose/secrets/other-password \
     --report-json TestResults/production/conformance.json --report TestResults/production/conformance.txt
 else
   echo "the conformance suite skipped: $suite is not built"

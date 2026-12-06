@@ -5,8 +5,8 @@ using Opc.Ua;
 
 namespace DWIS.Blackboard.Conformance;
 
-/// <summary>One check: its id, name, outcome and the reason when it failed.</summary>
-public sealed record Check(string Id, string Name, bool Passed, string Reason, long Ms);
+/// <summary>One check: its id, name, outcome and the reason when it failed; a skipped check passed with the reason why it did not run.</summary>
+public sealed record Check(string Id, string Name, bool Passed, string Reason, long Ms, bool Skipped = false);
 
 /// <summary>A manifest the suite injects: its JSON, where it came from, and whether the service is expected to refuse it.</summary>
 public sealed record ManifestCase(string Name, string Json, bool ExpectRefused);
@@ -21,12 +21,22 @@ public sealed class Suite
     private readonly List<ManifestCase> _manifests;
     private readonly List<Check> _checks = [];
     private readonly Action<Check> _report;
+    private readonly Func<Blackboard>? _secondUser;
 
-    public Suite(Blackboard blackboard, IEnumerable<ManifestCase> manifests, Action<Check> report)
+    public Suite(Blackboard blackboard, IEnumerable<ManifestCase> manifests, Action<Check> report) : this(blackboard, manifests, report, null)
+    {
+    }
+
+    /// <summary>
+    /// With a way to connect as a second user, not bound to the suite's own provider in the endpoint's providers file: C-13
+    /// checks that it is refused the suite's manifest and variables (T-SEC-3, D-82). Without one C-13 is skipped.
+    /// </summary>
+    public Suite(Blackboard blackboard, IEnumerable<ManifestCase> manifests, Action<Check> report, Func<Blackboard>? secondUser)
     {
         _blackboard = blackboard;
         _manifests = manifests.ToList();
         _report = report;
+        _secondUser = secondUser;
     }
 
     public IReadOnlyList<Check> Checks => _checks;
@@ -241,6 +251,41 @@ public sealed class Suite
             return others.Count == 0 ? null : "found node classes " + string.Join(", ", others);
         });
 
+        const string isolation = "a second user not bound to the suite's provider is refused BadUserAccessDenied on Inject, Delete and a write of its variable (T-SEC-3)";
+        if (_secondUser is null)
+        {
+            Skip("C-13", isolation, "no second user given (--second-user and --second-password-file; the lab profile allows everything)");
+        }
+        else
+        {
+            Record("C-13", isolation, () =>
+            {
+                var own = ManifestFile.FromJsonString(OwnManifest);
+                using var other = _secondUser();
+                if (other.FindServerObject() is { } notFound)
+                {
+                    return "the second user: " + notFound;
+                }
+                var (inject, _) = other.TryCall("Inject", OwnManifest);
+                if (inject != StatusCodes.BadUserAccessDenied)
+                {
+                    return $"Inject by the second user answered {StatusCode.LookupSymbolicId(inject.Code)}, expected BadUserAccessDenied";
+                }
+                var (delete, _) = other.TryCall("Delete", OwnManifest);
+                if (delete != StatusCodes.BadUserAccessDenied)
+                {
+                    return $"Delete by the second user answered {StatusCode.LookupSymbolicId(delete.Code)}, expected BadUserAccessDenied";
+                }
+                var write = other.Write(VariablesNamespace(own), VariableNodeId(own, "SPP"), 1.0);
+                if (write != StatusCodes.BadUserAccessDenied)
+                {
+                    return $"a write by the second user answered {StatusCode.LookupSymbolicId(write.Code)}, expected BadUserAccessDenied";
+                }
+                var kept = _blackboard.Read(VariablesNamespace(own), VariableNodeId(own, "SPP"));
+                return kept is null ? "the suite's own variable is gone after the refused calls" : kept.Value is 12.5 ? null : $"the suite's own variable holds {kept.Value} after the refused write, expected 12.5";
+            });
+        }
+
         foreach (var (manifestCase, manifest) in injected.Append((new ManifestCase("the suite's own manifest", OwnManifest, false), ManifestFile.FromJsonString(OwnManifest))))
         {
             Record("C-12", $"Delete answers true for {manifestCase.Name} and its variables go", () =>
@@ -366,6 +411,13 @@ public sealed class Suite
                 Walk(_blackboard.Id(reference), classes, depth + 1);
             }
         }
+    }
+
+    private void Skip(string id, string name, string why)
+    {
+        var result = new Check(id, name, true, why, 0, Skipped: true);
+        _checks.Add(result);
+        _report(result);
     }
 
     private bool Record(string id, string name, Func<string?> check)

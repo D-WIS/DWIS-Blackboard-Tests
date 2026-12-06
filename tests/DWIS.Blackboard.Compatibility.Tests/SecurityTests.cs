@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using DWIS.API.DTO;
 using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.Configuration;
@@ -10,9 +11,13 @@ namespace DWIS.Blackboard.Compatibility.Tests;
 /// T-SEC-1 over the wire against the production profile of the stack (M5.9, Tests #36; specification section 7, Appendix
 /// E.3 and E.5, decision D-73): the endpoint list holds <c>SignAndEncrypt</c> only with the three policies of E.3 and no
 /// anonymous token; an anonymous session, a wrong password and a client certificate the process does not trust are
-/// refused; the listed user gets in over an encrypted channel and reads the façade. The tools' certificate and the
-/// user come from <c>DWIS_SECRETS</c>, the folder <c>compose/make-secrets.sh</c> made (<c>compose/production.sh</c>
-/// sets it); without it the tests skip. Not in the stack collection: the old client cannot connect to this profile.
+/// refused; the listed user gets in over an encrypted channel and reads the façade. T-SEC-3 over the wire (M6.6, Tests
+/// #54; decision D-82): the providers file of the stack binds <c>ProviderA</c> to the user <c>conformance</c> and
+/// <c>ProviderB</c> to the user <c>other</c>; each user injects, updates, deletes and writes its own provider's manifest
+/// and is refused <c>BadUserAccessDenied</c> on the other's, and a provider not in the file is changed by nobody. The
+/// tools' certificate and the users come from <c>DWIS_SECRETS</c>, the folder <c>compose/make-secrets.sh</c> made
+/// (<c>compose/production.sh</c> sets it); without it the tests skip. Not in the stack collection: the old client cannot
+/// connect to this profile. The lab profile's side, every call allowed, is <see cref="AuthorisationTests"/>.
 /// </summary>
 public sealed class SecurityTests
 {
@@ -20,8 +25,11 @@ public sealed class SecurityTests
     private const string NoSecretsReason = "DWIS_SECRETS (the folder of compose/make-secrets.sh) or DWIS_REALTIME_ENDPOINT is not set: no production profile to test (compose/production.sh).";
     private const string ProductUri = "https://github.com/D-WIS/DWIS-Blackboard-Tests";
     private const string User = "conformance";
+    private const string OtherUser = "other";
+    private const string NoOtherUserReason = "DWIS_SECRETS holds no other-password: the secrets were made before M6.6 (compose/make-secrets.sh makes the second user).";
 
     private static bool NoProduction => StackFixture.NoStack || string.IsNullOrWhiteSpace(Secrets) || !File.Exists(Path.Combine(Secrets, "users.json"));
+    private static bool NoOtherUser => NoProduction || !File.Exists(Path.Combine(Secrets!, OtherUser + "-password"));
 
     [Fact]
     public async Task T_SEC_1_the_endpoint_list_holds_SignAndEncrypt_only_and_no_anonymous_token()
@@ -86,6 +94,110 @@ public sealed class SecurityTests
         var open = () => Session.Create(configuration, configured, false, "stranger", 60_000, new UserIdentity(User, password), null, TestContext.Current.CancellationToken);
 
         (await open.Should().ThrowAsync<ServiceResultException>("the process auto-accepts nothing in production")).Which.StatusCode.Should().BeOneOf(StatusCodes.BadSecurityChecksFailed, StatusCodes.BadCertificateUntrusted, StatusCodes.BadSecureChannelClosed, StatusCodes.BadConnectionClosed, StatusCodes.BadNotConnected, StatusCodes.BadNoCommunication);
+    }
+
+    [Fact]
+    public async Task T_SEC_3_the_other_user_may_not_inject_update_delete_or_write_provider_A_and_its_own_user_may()
+    {
+        Assert.SkipWhen(NoProduction, NoSecretsReason);
+        Assert.SkipWhen(NoOtherUser, NoOtherUserReason);
+        using var a = await OpenAsync("provider-a", User);
+        using var b = await OpenAsync("provider-b", OtherUser);
+        var manifest = ManifestFile.ToJsonString(StackFixture.Manifest("ProviderA"));
+        Call(a, "Delete", manifest); // a run before may have left it live
+        Call(a, "Inject", manifest).Should().Be(StatusCodes.Good, "the user bound to ProviderA injects its manifest");
+        try
+        {
+            Call(b, "Inject", manifest).Should().Be(StatusCodes.BadUserAccessDenied, "the other user is not bound to ProviderA (T-SEC-3)");
+            Call(b, "Update", manifest).Should().Be(StatusCodes.BadUserAccessDenied, "an update is a change of ProviderA's manifest too");
+            Call(b, "Delete", manifest).Should().Be(StatusCodes.BadUserAccessDenied, "a delete likewise");
+            Write(b, "ProviderA", "SPP", 1.0).Should().Be(StatusCodes.BadUserAccessDenied, "the real-time process refuses the other user's write to ProviderA's variable itself");
+            Read(a, "ProviderA", "SPP").Should().Be(12.5, "the refused write changed nothing");
+
+            Write(a, "ProviderA", "SPP", 2.0).Should().Be(StatusCodes.Good, "the bound user writes its variable");
+            Read(a, "ProviderA", "SPP").Should().Be(2.0);
+            Call(a, "Update", manifest).Should().Be(StatusCodes.Good, "the bound user updates its manifest");
+        }
+        finally
+        {
+            Call(a, "Delete", manifest).Should().Be(StatusCodes.Good, "the bound user deletes its manifest");
+        }
+    }
+
+    [Fact]
+    public async Task T_SEC_3_the_other_user_changes_its_own_provider_and_the_first_user_may_not()
+    {
+        Assert.SkipWhen(NoProduction, NoSecretsReason);
+        Assert.SkipWhen(NoOtherUser, NoOtherUserReason);
+        using var a = await OpenAsync("first-on-b", User);
+        using var b = await OpenAsync("other-on-b", OtherUser);
+        var manifest = ManifestFile.ToJsonString(StackFixture.Manifest("ProviderB"));
+        Call(b, "Delete", manifest);
+        Call(b, "Inject", manifest).Should().Be(StatusCodes.Good, "the other user is bound to ProviderB");
+        try
+        {
+            Call(a, "Delete", manifest).Should().Be(StatusCodes.BadUserAccessDenied, "the first user is not bound to ProviderB (T-SEC-3)");
+            Write(a, "ProviderB", "SPP", 1.0).Should().Be(StatusCodes.BadUserAccessDenied);
+            Write(b, "ProviderB", "SPP", 3.0).Should().Be(StatusCodes.Good);
+        }
+        finally
+        {
+            Call(b, "Delete", manifest).Should().Be(StatusCodes.Good);
+        }
+    }
+
+    [Fact]
+    public async Task T_SEC_3_a_provider_not_in_the_file_is_changed_by_nobody()
+    {
+        Assert.SkipWhen(NoProduction, NoSecretsReason);
+        Assert.SkipWhen(NoOtherUser, NoOtherUserReason);
+        using var a = await OpenAsync("first-unbound", User);
+        using var b = await OpenAsync("other-unbound", OtherUser);
+        var manifest = ManifestFile.ToJsonString(StackFixture.Manifest("NotInTheFile"));
+        Call(a, "Inject", manifest).Should().Be(StatusCodes.BadUserAccessDenied, "a provider not in the providers file may be changed by nobody (D-82)");
+        Call(b, "Inject", manifest).Should().Be(StatusCodes.BadUserAccessDenied);
+    }
+
+    /// <summary>A session over SignAndEncrypt with the tools' certificate and the given user of the users file.</summary>
+    private static async Task<Session> OpenAsync(string name, string user)
+    {
+        var (_, configuration) = await ToolsClientAsync(name);
+        var secure = CoreClientUtils.SelectEndpoint(configuration, StackFixture.Endpoint!, useSecurity: true);
+        var configured = new ConfiguredEndpoint(null, secure, EndpointConfiguration.Create(configuration));
+        var password = File.ReadLines(Path.Combine(Secrets!, user + "-password")).First().Trim();
+        return await Session.Create(configuration, configured, false, name, 60_000, new UserIdentity(user, password), null, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>Calls a method of <c>DDHubServer</c> as the old client does; the status the server answered, Good when the call returned.</summary>
+    private static uint Call(Session session, string method, string argument)
+    {
+        try
+        {
+            session.Call(StackFixture.ServerObject, StackFixture.Method(method), new object[] { new[] { argument } });
+            return StatusCodes.Good;
+        }
+        catch (ServiceResultException e)
+        {
+            return e.StatusCode;
+        }
+    }
+
+    /// <summary>Writes a provided variable's value with a plain OPC UA write; the status the server answered for it.</summary>
+    private static uint Write(Session session, string provider, string variable, double value)
+    {
+        var write = new WriteValue { NodeId = Variable(session, provider, variable), AttributeId = Attributes.Value, Value = new DataValue(new Variant(value)) { SourceTimestamp = DateTime.UtcNow } };
+        session.Write(null, [write], out var results, out _);
+        return results.Count == 1 ? results[0].Code : StatusCodes.BadUnexpectedError;
+    }
+
+    private static object Read(Session session, string provider, string variable) => session.ReadValue(Variable(session, provider, variable)).Value;
+
+    private static NodeId Variable(Session session, string provider, string variable)
+    {
+        session.FetchNamespaceTables();
+        var index = session.NamespaceUris.GetIndex($"http://ddhub.no/{provider}/Variables/");
+        index.Should().BeGreaterThanOrEqualTo(0, "the provider {0} has its variables namespace", provider);
+        return new NodeId($"{provider}.{variable}", (ushort)index);
     }
 
     /// <summary>A client presenting the tools' certificate of the secrets folder (trusted by the process).</summary>

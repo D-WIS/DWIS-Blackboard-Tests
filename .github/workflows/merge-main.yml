@@ -183,7 +183,7 @@ jobs:
         # The replication class alone: the hub replays every manifest it ever saw to a process that reconnects, so the
         # restart test must not run with the hub role on and other tests after it.
         run: dotnet tests/DWIS.Blackboard.Compatibility.Tests/bin/Release/net10.0/DWIS.Blackboard.Compatibility.Tests.dll -class DWIS.Blackboard.Compatibility.Tests.ReplicationTests -result-trx TestResults/stack/replication.trx
-      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials (M5.9)"
+      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials (M5.9; T-SEC-3 and C-13 with the second user, M6.6)"
         # The lab stack is stopped and its volumes removed first (a lab certificate, a store without the password); the
         # secrets are made on the spot (compose/make-secrets.sh), the checks run from a curl container on the network.
         run: |

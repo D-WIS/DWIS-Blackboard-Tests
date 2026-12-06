@@ -7,10 +7,12 @@
 # The three containers take the one deployment certificate of compose/secrets/ (make-secrets.sh): the real-time process
 # serves SignAndEncrypt only, with the users file and nothing accepted on trust (the tools' certificate is in its trusted
 # store); the semantic service serves TLS on both ports with the client certificate required and reaches the store over
-# HTTPS with the password; Fuseki serves HTTPS from the keystore and asks the password for everything. Nothing is
-# published but the OPC UA endpoint on localhost:48030: the HTTP API, the gRPC service and the store are reachable on the
-# stack's network only (the checks of production.sh run from a curl container there). Fuseki keeps serving plain HTTP on
-# its first port inside the network (Fuseki Main has no switch to turn it off), password-protected like the rest.
+# HTTPS with the password; Fuseki serves HTTPS from the keystore and asks the password for everything. Both processes
+# read the providers file (T-SEC-3, D-82; M6.6): a provider's manifests and variables may be changed only by the
+# identities the file binds to it. Nothing is published but the OPC UA endpoint on localhost:48030: the HTTP API, the
+# gRPC service and the store are reachable on the stack's network only (the checks of production.sh run from a curl
+# container there). Fuseki keeps serving plain HTTP on its first port inside the network (Fuseki Main has no switch to
+# turn it off), password-protected like the rest.
 
 services:
   fuseki:
@@ -39,6 +41,7 @@ services:
       DWIS__Store__BaseUrl: https://fuseki:3043/
       DWIS__Store__Username: dwis-semantic
       DWIS__Store__PasswordFile: /secrets/store-password
+      DWIS__Semantic__Providers__File: /secrets/providers.json
     volumes:
       - ./secrets:/secrets:ro
     ports: !reset []
@@ -50,6 +53,7 @@ services:
       DWIS__RealTime__Certificate__File: /secrets/deployment.crt
       DWIS__RealTime__Certificate__KeyFile: /secrets/deployment.key
       DWIS__RealTime__Users__File: /secrets/users.json
+      DWIS__RealTime__Providers__File: /secrets/providers.json
     volumes:
       - ./secrets:/secrets:ro
       # The tools' certificate as a trusted peer (E.3: nothing auto-accepted); the rest of the PKI stays in the volume.
