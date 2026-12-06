@@ -182,7 +182,7 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
-      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials (M5.9)"
+      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials (M5.9; T-SEC-3 and C-13 with the second user, M6.6)"
         if: hashFiles('fuseki/Dockerfile') != ''
         env:
           SEMANTIC_TAG: edge

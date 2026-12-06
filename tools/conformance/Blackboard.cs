@@ -118,6 +118,20 @@ public sealed class Blackboard : IDisposable
         }
     }
 
+    /// <summary>Writes the value of a variable, by namespace URI and node id string; the status the server answered (C-13).</summary>
+    public StatusCode Write(string namespaceUri, string nodeId, object value)
+    {
+        Session.FetchNamespaceTables();
+        var index = Session.NamespaceUris.GetIndex(namespaceUri);
+        if (index < 0)
+        {
+            return StatusCodes.BadNodeIdUnknown;
+        }
+        var write = new WriteValue { NodeId = new NodeId(nodeId, (ushort)index), AttributeId = Attributes.Value, Value = new DataValue(new Variant(value)) { SourceTimestamp = DateTime.UtcNow } };
+        Session.Write(null, [write], out var results, out _);
+        return results.Count == 1 ? results[0] : StatusCodes.BadUnexpectedError;
+    }
+
     /// <summary>The value of a variable, by namespace URI and node id string, or null when the read fails.</summary>
     public DataValue? Read(string namespaceUri, string nodeId)
     {

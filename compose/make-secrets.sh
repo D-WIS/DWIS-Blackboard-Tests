@@ -9,9 +9,13 @@
 #                                    file naming it and its password.
 #   fuseki/passwd                    Fuseki's --passwd file: the store user and its password.
 #   store-password                   the same password alone, for the semantic service (Store:PasswordFile).
-#   users.json                       the users file of the real-time process (D-67): the user "conformance", hashed by
-#                                    the real-time image's own hash-password command.
-#   conformance-password             that user's password, for the conformance suite and the security tests.
+#   users.json                       the users file of the real-time process (D-67): the users "conformance" and "other",
+#                                    hashed by the real-time image's own hash-password command.
+#   conformance-password             the first user's password, for the conformance suite and the security tests.
+#   other-password                   the second user's password, for the provider isolation checks (T-SEC-3, D-82).
+#   providers.json                   the providers file of both processes (T-SEC-3, D-82): every provider of the manifest
+#                                    library and the suite's own are bound to "conformance", the security tests'
+#                                    ProviderA to "conformance" and ProviderB to "other".
 #   tools.crt, tools.key             the certificate the test tools present as their OPC UA application certificate,
 #                                    with the application URI urn:d-wis:blackboard:tools; trusted by the process through
 #   trusted/tools.der                the same certificate in DER form, mounted into the process's trusted store.
@@ -51,11 +55,42 @@ store_password="$(random)"
 printf 'dwis-semantic: %s\n' "$store_password" > fuseki/passwd
 printf '%s\n' "$store_password" > store-password
 
-# The users file of the real-time process, hashed by the host itself (the password on standard input, D-67).
+# The users file of the real-time process, hashed by the host itself (the password on standard input, D-67): the user
+# "conformance" first, then "other" added to the file by the same command (--file, the folder bind-mounted; the
+# container runs as its own user, so the file is made writable for the add and closed again below).
+realtime_image="digiwells/dwis.blackboard.realtime:${REALTIME_TAG:-edge}"
 conformance_password="$(random)"
 printf '%s\n' "$conformance_password" > conformance-password
-printf '%s\n' "$conformance_password" | docker run --rm -i "digiwells/dwis.blackboard.realtime:${REALTIME_TAG:-edge}" hash-password conformance > users.json
+printf '%s\n' "$conformance_password" | docker run --rm -i "$realtime_image" hash-password conformance > users.json
+other_password="$(random)"
+printf '%s\n' "$other_password" > other-password
+chmod 666 users.json
+secrets_host="$(pwd -W 2> /dev/null || pwd)" # the Windows form of the folder for Docker Desktop, the plain one elsewhere
+printf '%s\n' "$other_password" | docker run --rm -i -v "${secrets_host}:/secrets" "$realtime_image" hash-password other --file /secrets/users.json
+
+# The providers file of both processes (T-SEC-3, D-82): a provider in it may be changed only by an identity it lists,
+# one not in it by nobody. The conformance suite injects the whole manifest library and its own manifest as the user
+# "conformance", so every provider of the library is bound to it; the security tests' ProviderA is bound to
+# "conformance" and ProviderB to "other", one user's provider out of the other's reach. The names are what the
+# processes make of them, IRI-safe (a blank and the characters an IRI cannot carry become underscores, D-62).
+library=../../fixtures/manifests/library
+library_providers() {
+  for manifest in "$library"/*/manifest.json; do
+    grep -A 3 '"Provider"' "$manifest" | grep -o '"Name": *"[^"]*"' | head -1 | sed 's/^"Name": *"//; s/"$//; s/[ "<>\\^`{|}]/_/g'
+  done
+}
+manifests="$(ls "$library"/*/manifest.json | wc -l)"
+found="$(library_providers | wc -l)"
+[ "$found" -eq "$manifests" ] || { echo "make-secrets: a provider name was found for $found of the $manifests library manifests"; exit 1; }
+{
+  printf '{ "providers": [\n'
+  printf '  { "name": "ProviderA", "identities": [ "conformance" ] },\n'
+  printf '  { "name": "ProviderB", "identities": [ "other" ] },\n'
+  printf '  { "name": "Conformance", "identities": [ "conformance" ] }'
+  library_providers | sort -u | while read -r name; do printf ',\n  { "name": "%s", "identities": [ "conformance" ] }' "$name"; done
+  printf '\n] }\n'
+} > providers.json
 
 # The containers run as their own users (app 1654, fuseki 1000) and read the files through bind mounts.
 chmod 644 ./*.crt ./*.key ./*.json ./*-password fuseki/* trusted/*
-echo "secrets made in $secrets"
+echo "secrets made in $secrets: users conformance and other, $(grep -c '"name"' providers.json) providers bound"

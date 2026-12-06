@@ -17,12 +17,21 @@ public sealed record Credentials(X509Certificate2 Certificate, X509Certificate2 
     {
         var certificate = LoadPem(certificateFile, keyFile);
         var trusted = X509CertificateLoader.LoadCertificateFromFile(trustedFile);
+        return new Credentials(certificate, trusted, user, ReadPassword(passwordFile));
+    }
+
+    /// <summary>The same certificates with another user (the second user of C-13, T-SEC-3).</summary>
+    public Credentials AsUser(string user, string passwordFile) => this with { User = user, Password = ReadPassword(passwordFile) };
+
+    /// <summary>The first line of a password file.</summary>
+    public static string ReadPassword(string passwordFile)
+    {
         var password = File.ReadLines(passwordFile).FirstOrDefault()?.Trim();
         if (string.IsNullOrEmpty(password))
         {
             throw new InvalidOperationException($"The password file '{passwordFile}' is empty.");
         }
-        return new Credentials(certificate, trusted, user, password);
+        return password;
     }
 
     /// <summary>A PEM pair as one certificate with its private key, re-imported so that the key is usable by the stack on every platform.</summary>
