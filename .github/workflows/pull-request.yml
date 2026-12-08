@@ -84,6 +84,8 @@ jobs:
         run: docker compose -f compose/compose.yaml build fuseki
       - name: Build the vocabulary image (M5.11; the merge workflow pushes it, the DevKit's lab-in-a-box pulls it)
         run: docker build -f vocabulary/Dockerfile -t digiwells/dwis.blackboard.vocabulary:ci .
+      - name: Build the conformance tool image (M6.7; the merge workflow pushes it, the suite runs from it below)
+        run: docker build -f tools/conformance/Dockerfile -t digiwells/dwis.blackboard.conformance:ci .
       - name: Pull the semantic and real-time edge images, and the Fuseki edge image when it is not built here
         if: hashFiles('fuseki/Dockerfile') != ''
         env:
@@ -133,11 +135,13 @@ jobs:
       - name: The samples of DWIS-Blackboard-Samples run unchanged against the stack (M4.4, T-BC-1)
         if: hashFiles('fuseki/Dockerfile') != ''
         run: ./compose/samples.sh
-      - name: The conformance suite against the stack (M4.5, T-MOD-1)
-        if: hashFiles('fuseki/Dockerfile') != '' && steps.sln.outputs.file != ''
-        run: dotnet tools/conformance/bin/Release/net10.0/DWIS.Blackboard.Conformance.dll --endpoint opc.tcp://127.0.0.1:48030 --manifests fixtures/manifests/library --report-json TestResults/conformance/report.json --report TestResults/conformance/report.txt
+      - name: The conformance suite, run from its image, against the stack (M4.5, T-MOD-1; the image M6.7)
+        if: hashFiles('fuseki/Dockerfile') != ''
+        env:
+          CONFORMANCE_IMAGE: digiwells/dwis.blackboard.conformance:ci
+        run: ./compose/conformance.sh
       - name: Upload the conformance report
-        if: always() && hashFiles('fuseki/Dockerfile') != '' && steps.sln.outputs.file != ''
+        if: always() && hashFiles('fuseki/Dockerfile') != ''
         uses: actions/upload-artifact@v7
         with:
           name: conformance-report
@@ -177,6 +181,13 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+      - name: Scan the conformance tool image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: digiwells/dwis.blackboard.conformance:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
       - name: Scan the Fuseki image built here
         if: steps.fuseki.outputs.tag == 'ci'
         uses: aquasecurity/trivy-action@v0.36.0
@@ -185,12 +196,13 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
-      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials (M5.9; T-SEC-3 and C-13 with the second user, M6.6)"
+      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials, from its image (M5.9; T-SEC-3 and C-13 with the second user, M6.6; the image M6.7)"
         if: hashFiles('fuseki/Dockerfile') != ''
         env:
           SEMANTIC_TAG: edge
           REALTIME_TAG: edge
           FUSEKI_TAG: ${{ steps.fuseki.outputs.tag }}
+          CONFORMANCE_IMAGE: digiwells/dwis.blackboard.conformance:ci
         # The lab stack is stopped and its volumes removed first (a lab certificate, a store without the password); the
         # secrets are made on the spot (compose/make-secrets.sh), the checks run from a curl container on the network.
         run: |

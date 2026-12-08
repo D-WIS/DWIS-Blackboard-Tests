@@ -1,5 +1,6 @@
-// The conformance suite, first version (M4.5, Tests #23; R-MOD-3, Appendix H.5): runnable checks of the behaviour
-// the clients depend on, against any Blackboard endpoint.
+// The conformance suite (M4.5, Tests #23; R-MOD-3, Appendix H.5): runnable checks of the behaviour the clients
+// depend on, against any Blackboard endpoint. tools/conformance/README.md says how to run it from its image
+// (digiwells/dwis.blackboard.conformance, M6.7) and what "Blackboard API 2 compatible" means: every check passes.
 //
 //   dotnet run --project tools/conformance -- --endpoint opc.tcp://host:48030 [--manifests DIR] [--manifest FILE]...
 //                                             [--report-json FILE] [--report FILE]
@@ -12,7 +13,8 @@
 // then takes the best SignAndEncrypt endpoint. Without them it connects as the lab profile allows: no security, anonymous.
 // --second-user and --second-password-file (M6.6, T-SEC-3) name a second user of the endpoint, not bound to the suite's
 // own provider "Conformance" in its providers file: C-13 checks that it is refused the suite's manifest and variables;
-// without them C-13 is skipped with a SKIP line.
+// without them C-13 is skipped with a SKIP line. C-14 (Update of the suite's own manifest) and C-15 (the registered
+// query's diff on the remove) came with M6.7; the suite's own manifest is deleted last, its query still registered.
 //
 // --manifests names a folder with one folder per manifest (manifest.json and, when there is one, expected-report.json
 // whose "status" 400 says the service refuses it, and a 5xx that the service itself fails on it, so the manifest is

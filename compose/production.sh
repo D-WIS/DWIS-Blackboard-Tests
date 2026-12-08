@@ -13,7 +13,8 @@
 #            manifest, bound to "conformance" in the providers file; "conformance" may; each changes its own
 #            provider and not the other's; a provider not in the file is changed by nobody; and
 #   T-MOD-1  the conformance suite with the tools' certificate and the user "conformance" over SignAndEncrypt, with
-#            "other" as its second user for C-13 (provider isolation).
+#            "other" as its second user for C-13 (provider isolation); from its image when CONFORMANCE_IMAGE names
+#            one (M6.7), else from the build (conformance.sh).
 # Used by CI after the lab suites, and by hand.
 #   ./production.sh              keep the stack running afterwards
 #   ./production.sh --down       stop it and remove the volumes at the end
@@ -115,15 +116,6 @@ if [ -f "$tests" ]; then
 else
   echo "T-SEC-1 skipped: $tests is not built (dotnet build DWIS.Blackboard.Tests.slnx -c Release)"
 fi
-suite=tools/conformance/bin/Release/net10.0/DWIS.Blackboard.Conformance.dll
-if [ -f "$suite" ]; then
-  echo "the conformance suite with credentials over SignAndEncrypt (T-MOD-1 in production, C-13 with the second user)"
-  dotnet "$suite" --endpoint opc.tcp://127.0.0.1:48030 --manifests fixtures/manifests/library \
-    --certificate compose/secrets/tools.crt --key compose/secrets/tools.key --trust compose/secrets/deployment.crt \
-    --user conformance --password-file compose/secrets/conformance-password \
-    --second-user other --second-password-file compose/secrets/other-password \
-    --report-json TestResults/production/conformance.json --report TestResults/production/conformance.txt
-else
-  echo "the conformance suite skipped: $suite is not built"
-fi
+echo "the conformance suite with credentials over SignAndEncrypt (T-MOD-1 in production, C-13 with the second user)"
+./compose/conformance.sh --production
 echo "production profile checks passed"

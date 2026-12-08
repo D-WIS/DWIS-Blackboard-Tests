@@ -91,6 +91,39 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+  conformance-image:
+    name: Build and push the conformance tool image
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@v4
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+      - name: Build the image (the conformance suite, M6.7), push sha and edge tags when logged in
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: tools/conformance/Dockerfile
+          push: ${{ env.DOCKERHUB_USERNAME != '' }}
+          load: ${{ env.DOCKERHUB_USERNAME == '' }}
+          tags: |
+            digiwells/dwis.blackboard.conformance:sha-${{ github.sha }}
+            digiwells/dwis.blackboard.conformance:edge
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: digiwells/dwis.blackboard.conformance:sha-${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
   suites:
     name: Integration, compatibility and replication suites
     runs-on: ubuntu-latest
@@ -145,6 +178,9 @@ jobs:
             git clone --depth 1 https://github.com/D-WIS/DWIS-Blackboard-RealTime ../DWIS-Blackboard-RealTime
             REALTIME_TAG="${REALTIME_IMAGE##*:}" docker compose -f compose/compose.yaml build realtime
           fi
+      - name: Build the conformance tool image from this commit (M6.7; the suites below run the suite from it)
+        # Built here as well as in its own job, so that the suites need neither that job nor the Docker Hub secrets.
+        run: docker build -f tools/conformance/Dockerfile -t digiwells/dwis.blackboard.conformance:ci .
       - name: Run the checks and the demos of milestones 1 to 4 against those images (M4.4)
         run: ./compose/smoke.sh --no-build
       - name: Compatibility tests against the stack (M4.4; T-BC-4, T-EP-1, T-RT-3, T-RT-4, T-RT-6)
@@ -156,11 +192,12 @@ jobs:
         run: dotnet test "${{ steps.sln.outputs.file }}" -c Release --no-build --report-trx --results-directory TestResults/stack
       - name: The samples of DWIS-Blackboard-Samples run unchanged against the stack (M4.4, T-BC-1)
         run: ./compose/samples.sh
-      - name: The conformance suite against the stack (M4.5, T-MOD-1)
-        if: steps.sln.outputs.file != ''
-        run: dotnet tools/conformance/bin/Release/net10.0/DWIS.Blackboard.Conformance.dll --endpoint opc.tcp://127.0.0.1:48030 --manifests fixtures/manifests/library --report-json TestResults/conformance/report.json --report TestResults/conformance/report.txt
+      - name: The conformance suite, run from its image, against the stack (M4.5, T-MOD-1; the image M6.7)
+        env:
+          CONFORMANCE_IMAGE: digiwells/dwis.blackboard.conformance:ci
+        run: ./compose/conformance.sh
       - name: Upload the conformance report
-        if: always() && steps.sln.outputs.file != ''
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: conformance-report-${{ github.run_number }}
@@ -183,9 +220,11 @@ jobs:
         # The replication class alone: the hub replays every manifest it ever saw to a process that reconnects, so the
         # restart test must not run with the hub role on and other tests after it.
         run: dotnet tests/DWIS.Blackboard.Compatibility.Tests/bin/Release/net10.0/DWIS.Blackboard.Compatibility.Tests.dll -class DWIS.Blackboard.Compatibility.Tests.ReplicationTests -result-trx TestResults/stack/replication.trx
-      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials (M5.9; T-SEC-3 and C-13 with the second user, M6.6)"
+      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials, from its image (M5.9; T-SEC-3 and C-13 with the second user, M6.6; the image M6.7)"
         # The lab stack is stopped and its volumes removed first (a lab certificate, a store without the password); the
         # secrets are made on the spot (compose/make-secrets.sh), the checks run from a curl container on the network.
+        env:
+          CONFORMANCE_IMAGE: digiwells/dwis.blackboard.conformance:ci
         run: |
           docker compose -f compose/compose.yaml --profile bridge --profile hub down -v
           ./compose/production.sh --no-build --down

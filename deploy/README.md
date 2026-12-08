@@ -53,16 +53,16 @@ Nothing is published but the OPC UA endpoint, on every interface of the machine.
 
 An application connects to `opc.tcp://DWIS_HOST:48030` over the `SignAndEncrypt` endpoint with its own application certificate (trusted, section 2) and a user name and password from the users file, and finds the `DDHubServer` object by its browse name as on the old server. The unchanged C# client 2.2.56 connects anonymously without security and cannot: it needs the lab profile (section 7) until the client release with credentials.
 
-The check that everything is in place is the conformance suite of this repository, from a checkout built with `dotnet build DWIS.Blackboard.Tests.slnx -c Release`:
+The check that everything is in place is the conformance suite of this repository, from its image at the same version (M6.7; `tools/conformance/README.md` says more), on the deployment's own network so that the process is `realtime`:
 
 ```bash
-dotnet tools/conformance/bin/Release/net10.0/DWIS.Blackboard.Conformance.dll --endpoint opc.tcp://localhost:48030 \
-  --manifests fixtures/manifests/library \
-  --certificate deploy/secrets/clients/tools.crt --key deploy/secrets/clients/tools.key --trust deploy/secrets/deployment.crt \
-  --user operator --password-file deploy/secrets/operator-password
+docker run --rm --network dwis-blackboard-rig_default -v "$PWD/secrets:/secrets:ro" \
+  digiwells/dwis.blackboard.conformance:${DWIS_VERSION:-edge} --endpoint opc.tcp://realtime:48030 \
+  --certificate /secrets/clients/tools.crt --key /secrets/clients/tools.key --trust /secrets/deployment.crt \
+  --user operator --password-file /secrets/operator-password
 ```
 
-It injects the manifests of the library as `operator`, which the providers file must allow (section 5): `--provider` for each provider of the library, or the test stack's `../compose/make-secrets.sh` as the example of a file that binds the whole library. Every check `PASS` means a Blackboard API 2 compatible endpoint (Appendix H.5 of the design).
+It injects its own small manifest as `operator`, which the providers file must allow (`--provider Conformance=operator`, section 5). With `-v "$PWD/../fixtures/manifests/library:/manifests:ro"` and `--manifests /manifests` it injects the manifest library of this repository too, which needs `--provider` for each provider of the library (the test stack's `../compose/make-secrets.sh` is the example of a file that binds the whole library); with a second user bound to none of them (`--second-user NAME --second-password-file /secrets/NAME-password`) it checks the provider isolation as well (C-13). Every check `PASS` means a Blackboard API 2 compatible endpoint (Appendix H.5 of the design).
 
 ## 5. Users and providers
 
