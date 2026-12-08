@@ -164,7 +164,9 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
       - name: The SBOM of the image (CycloneDX)
-        uses: aquasecurity/trivy-action@v0.36.0
+        # Trivy does not make the folder of its output file.
+        run: mkdir -p artifacts
+      - uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: ${{ env.IMAGE }}:${{ env.VERSION }}
