@@ -16,6 +16,9 @@ public enum Flaw
 
     /// <summary>The provided variables are created, their <c>_validitySignal</c> booleans are not.</summary>
     NoValidityBooleans,
+
+    /// <summary><c>Update</c> answers <c>BadNotSupported</c>, as the old server did (M6.7, C-14).</summary>
+    UpdateNotSupported,
 }
 
 /// <summary>
@@ -189,8 +192,9 @@ public sealed class BrokenBlackboard : IAsyncDisposable
             switch (method.BrowseName.Name)
             {
                 case "Inject":
-                case "Update":
                     return Inject(input, outputArguments);
+                case "Update":
+                    return flaw == Flaw.UpdateNotSupported ? StatusCodes.BadNotSupported : Inject(input, outputArguments);
                 case "Delete":
                     outputArguments[0] = true;
                     return ServiceResult.Good;

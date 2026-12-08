@@ -12,8 +12,13 @@ public sealed record Check(string Id, string Name, bool Passed, string Reason, l
 public sealed record ManifestCase(string Name, string Json, bool ExpectRefused);
 
 /// <summary>
-/// The checks of the first version (M4.5; Appendix H.5 lists them). Every check is one line of the report; the
-/// suite goes on after a failure, except when the object or its methods are not found, since nothing else can run.
+/// The checks (M4.5; C-13 in M6.6; C-14 and C-15 in M6.7; Appendix H.5 lists them). Every check is one line of the
+/// report; the suite goes on after a failure, except when the object or its methods are not found, since nothing
+/// else can run.
+/// Order: the object and the methods; the manifests given injected and checked; the queries; the suite's own
+/// manifest registered as a query first and injected next, so that the registration gets a diff; the refusals; the
+/// second user; the update of the suite's own manifest; the deletes, the suite's own manifest last with its query
+/// still registered, so that the remove gets a diff too; the query unregistered.
 /// </summary>
 public sealed class Suite
 {
@@ -60,6 +65,18 @@ public sealed class Suite
           "ProvidedVariables": [ { "VariableID": "SPP", "DataType": "double", "Rank": 0, "InitialValue": "12.5" } ],
           "InjectedNodes": [ { "UniqueName": "SPPPoint", "BrowseName": "SPPPoint", "DisplayName": "SPPPoint", "TypeDictionaryURI": "DrillingDataPoint" } ],
           "InjectedReferences": [ { "Subject": { "NameSpace": "nodes", "ID": "SPPPoint" }, "VerbURI": "http://ddhub.no/HasDynamicValue", "Object": { "NameSpace": "pv", "ID": "SPP" } } ]
+        }
+        """;
+
+    /// <summary>The second version of the suite's own manifest (C-14): the same name and provider, the signal kept, a second variable and its node added.</summary>
+    public static string OwnManifestUpdated => """
+        {
+          "ManifestName": "Conformance signals",
+          "Provider": { "Name": "Conformance", "Company": "D-WIS" },
+          "InjectionInformation": { "InjectedNodesNamespaceAlias": "nodes", "ProvidedVariablesNamespaceAlias": "pv", "InjectedVariablesNamespaceAlias": "variables" },
+          "ProvidedVariables": [ { "VariableID": "SPP", "DataType": "double", "Rank": 0, "InitialValue": "12.5" }, { "VariableID": "ROP", "DataType": "double", "Rank": 0, "InitialValue": "30" } ],
+          "InjectedNodes": [ { "UniqueName": "SPPPoint", "BrowseName": "SPPPoint", "DisplayName": "SPPPoint", "TypeDictionaryURI": "DrillingDataPoint" }, { "UniqueName": "ROPPoint", "BrowseName": "ROPPoint", "DisplayName": "ROPPoint", "TypeDictionaryURI": "DrillingDataPoint" } ],
+          "InjectedReferences": [ { "Subject": { "NameSpace": "nodes", "ID": "SPPPoint" }, "VerbURI": "http://ddhub.no/HasDynamicValue", "Object": { "NameSpace": "pv", "ID": "SPP" } }, { "Subject": { "NameSpace": "nodes", "ID": "ROPPoint" }, "VerbURI": "http://ddhub.no/HasDynamicValue", "Object": { "NameSpace": "pv", "ID": "ROP" } } ]
         }
         """;
 
@@ -201,16 +218,6 @@ public sealed class Suite
             return "no diff with the suite's signal arrived on the diff variable within 60 s";
         });
 
-        Record("C-07", "UnregisterQuery answers true for the registered query", () =>
-        {
-            var (status, outputs) = _blackboard.TryCall("UnregisterQuery", OwnQuery);
-            if (status != StatusCodes.Good || outputs.Count != 1 || outputs[0] is not bool released)
-            {
-                return $"UnregisterQuery answered {StatusCode.LookupSymbolicId(status.Code)} with {outputs.Count} output(s)";
-            }
-            return released ? null : "UnregisterQuery answered false for a query this session registered";
-        });
-
         Record("C-08", "Register and Resolve answer BadNotSupported", () =>
         {
             foreach (var method in new[] { "Register", "Resolve" })
@@ -286,29 +293,99 @@ public sealed class Suite
             });
         }
 
-        foreach (var (manifestCase, manifest) in injected.Append((new ManifestCase("the suite's own manifest", OwnManifest, false), ManifestFile.FromJsonString(OwnManifest))))
+        // The second version of the suite's own manifest: the signal kept, a variable and a node added (M6.7).
+        var ownUpdated = Record("C-14", "Update of the suite's own manifest answers a ManifestInjectionResult and its new variable exists with its validity boolean", () =>
         {
-            Record("C-12", $"Delete answers true for {manifestCase.Name} and its variables go", () =>
+            if (!ownInjected)
             {
-                var (status, outputs) = _blackboard.TryCall("Delete", manifestCase.Json);
-                if (status != StatusCodes.Good || outputs.Count != 1 || outputs[0] is not bool removed)
-                {
-                    return $"Delete answered {StatusCode.LookupSymbolicId(status.Code)} with {outputs.Count} output(s)";
-                }
-                if (!removed)
-                {
-                    return "Delete answered false for a live manifest";
-                }
-                var first = manifest.ProvidedVariables?.FirstOrDefault();
-                if (first is not null && _blackboard.Read(VariablesNamespace(manifest), VariableNodeId(manifest, first.VariableID)) is not null)
-                {
-                    return $"the variable {first.VariableID} is still there after the delete";
-                }
-                return null;
-            });
+                return "the injection of the suite's own manifest failed above";
+            }
+            var updated = ManifestFile.FromJsonString(OwnManifestUpdated);
+            var (status, outputs) = _blackboard.TryCall("Update", OwnManifestUpdated);
+            if (status != StatusCodes.Good)
+            {
+                return $"Update answered {StatusCode.LookupSymbolicId(status.Code)}";
+            }
+            return CheckInjectionResult(outputs, updated) ?? CheckVariables(updated);
+        });
+
+        foreach (var (manifestCase, manifest) in injected)
+        {
+            Record("C-12", $"Delete answers true for {manifestCase.Name} and its variables go", () => CheckDelete(manifestCase, manifest));
         }
+        // The suite's own manifest goes last, its query still registered: the diff of the remove is C-15 (M6.7).
+        var ownLive = ownUpdated ? OwnManifestUpdated : OwnManifest;
+        var diffBeforeDelete = diffNode is null ? null : ReadDiff(diffNode);
+        var ownDeleted = Record("C-12", "Delete answers true for the suite's own manifest and its variables go", () => CheckDelete(new ManifestCase("the suite's own manifest", ownLive, false), ManifestFile.FromJsonString(ownLive)));
+        Record("C-15", "the registered query gets a diff with the suite's signal removed once its manifest is deleted", () =>
+        {
+            if (diffNode is null || !ownDeleted)
+            {
+                return "the registration or the delete failed above";
+            }
+            var stop = DateTime.UtcNow.AddSeconds(60);
+            while (DateTime.UtcNow < stop)
+            {
+                var value = ReadDiff(diffNode);
+                if (value is not null && value != diffBeforeDelete && RemovesOwnSignal(value))
+                {
+                    return null;
+                }
+                Thread.Sleep(500);
+            }
+            return "no diff with the suite's signal removed arrived on the diff variable within 60 s";
+        });
+
+        Record("C-07", "UnregisterQuery answers true for the registered query", () =>
+        {
+            var (status, outputs) = _blackboard.TryCall("UnregisterQuery", OwnQuery);
+            if (status != StatusCodes.Good || outputs.Count != 1 || outputs[0] is not bool released)
+            {
+                return $"UnregisterQuery answered {StatusCode.LookupSymbolicId(status.Code)} with {outputs.Count} output(s)";
+            }
+            return released ? null : "UnregisterQuery answered false for a query this session registered";
+        });
 
         return _checks.All(c => c.Passed);
+    }
+
+    private string? CheckDelete(ManifestCase manifestCase, ManifestFile manifest)
+    {
+        var (status, outputs) = _blackboard.TryCall("Delete", manifestCase.Json);
+        if (status != StatusCodes.Good || outputs.Count != 1 || outputs[0] is not bool removed)
+        {
+            return $"Delete answered {StatusCode.LookupSymbolicId(status.Code)} with {outputs.Count} output(s)";
+        }
+        if (!removed)
+        {
+            return "Delete answered false for a live manifest";
+        }
+        var first = manifest.ProvidedVariables?.FirstOrDefault();
+        if (first is not null && _blackboard.Read(VariablesNamespace(manifest), VariableNodeId(manifest, first.VariableID)) is not null)
+        {
+            return $"the variable {first.VariableID} is still there after the delete";
+        }
+        return null;
+    }
+
+    /// <summary>The current text of a diff variable, null when it holds none.</summary>
+    private string? ReadDiff(NodeId diffNode) => _blackboard.Session.ReadValue(diffNode).Value as string;
+
+    /// <summary>Whether a diff lists the suite's signal among its removed rows and not among its added ones (C-15).</summary>
+    private static bool RemovesOwnSignal(string diffJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(diffJson);
+            var root = document.RootElement;
+            var signal = $"{OwnProvider}.SPP";
+            return root.TryGetProperty("Removed", out var removed) && removed.ValueKind == JsonValueKind.Array && removed.GetRawText().Contains(signal, StringComparison.Ordinal)
+                && !(root.TryGetProperty("Added", out var added) && added.GetRawText().Contains(signal, StringComparison.Ordinal));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private string? CheckDeclarations()

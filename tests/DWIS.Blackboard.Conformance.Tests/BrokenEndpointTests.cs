@@ -41,4 +41,17 @@ public sealed class BrokenEndpointTests
         validity.Should().NotBeEmpty("the suite checks the validity booleans of what it injected: {0}", lines);
         validity.Should().OnlyContain(c => !c.Passed && c.Reason.Contains("validity boolean"), lines);
     }
+
+    [Fact]
+    public async Task An_endpoint_whose_Update_is_not_supported_passes_C01_to_C04_and_fails_C14()
+    {
+        await using var endpoint = await BrokenBlackboard.StartAsync(Flaw.UpdateNotSupported);
+
+        var (checks, lines) = RunAgainst(endpoint);
+
+        checks.Where(c => c.Id is "C-01" or "C-02" or "C-03" or "C-04").Should().OnlyContain(c => c.Passed, "the object, its methods, the inject and the variables are as declared: {0}", lines);
+        var update = checks.Should().ContainSingle(c => c.Id == "C-14", lines).Subject;
+        update.Passed.Should().BeFalse();
+        update.Reason.Should().Be("Update answered BadNotSupported");
+    }
 }

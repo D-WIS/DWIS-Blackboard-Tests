@@ -11,9 +11,8 @@ name: Release
 #
 # Dry runs push nothing and create no release: "Run workflow" with the three versions (this repository's, and the
 # semantic and real-time image tags the suites run against, edge by default), and every pull request that changes
-# this file (the version is then 0.0.0-pr.<run>, the two other images edge); the Fuseki and vocabulary images are then
-# built here and the suites run against them. The conformance suite runs from the build of this checkout; its image
-# comes with M6.7.
+# this file (the version is then 0.0.0-pr.<run>, the two other images edge); the Fuseki, vocabulary and conformance
+# images are then built here and the suites run against them, the conformance suite from its image (M6.7).
 on:
   push:
     tags: ["v*"]
@@ -119,6 +118,11 @@ jobs:
             file: vocabulary/Dockerfile
             title: DWIS Blackboard vocabulary loader
             args: ""
+          - image: conformance
+            context: .
+            file: tools/conformance/Dockerfile
+            title: DWIS Blackboard conformance suite
+            args: VERSION=${{ needs.version.outputs.version }}
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -186,10 +190,11 @@ jobs:
     timeout-minutes: 75
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      # The stack of compose/ and the deploy folder read these: the two images of this repository at the version, the
-      # two of the code repositories at their tags.
+      # The stack of compose/ and the deploy folder read these: the three images of this repository at the version,
+      # the two of the code repositories at their tags.
       FUSEKI_TAG: ${{ needs.version.outputs.version }}
       VOCABULARY_TAG: ${{ needs.version.outputs.version }}
+      CONFORMANCE_IMAGE: digiwells/dwis.blackboard.conformance:${{ needs.version.outputs.version }}
       SEMANTIC_TAG: ${{ needs.version.outputs.semantic_tag }}
       REALTIME_TAG: ${{ needs.version.outputs.realtime_tag }}
     steps:
@@ -206,16 +211,18 @@ jobs:
         run: dotnet build DWIS.Blackboard.Tests.slnx -c Release --no-restore
       - name: Test (the projects that need no stack)
         run: dotnet test DWIS.Blackboard.Tests.slnx -c Release --no-build --report-trx --results-directory TestResults
-      - name: The images of the stack (the four at their tags on a release; the two of this repository built here on a dry run)
+      - name: The images of the stack and the suite (the five at their tags on a release; the three of this repository built here on a dry run)
         env:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = push ]; then
             docker pull "digiwells/dwis.blackboard.fuseki:$FUSEKI_TAG"
             docker pull "digiwells/dwis.blackboard.vocabulary:$VOCABULARY_TAG"
+            docker pull "$CONFORMANCE_IMAGE"
           else
             docker compose -f compose/compose.yaml build fuseki
             docker build -f vocabulary/Dockerfile -t "digiwells/dwis.blackboard.vocabulary:$VOCABULARY_TAG" .
+            docker build -f tools/conformance/Dockerfile --build-arg "VERSION=$VERSION" -t "$CONFORMANCE_IMAGE" .
           fi
           docker pull "digiwells/dwis.blackboard.semantic:$SEMANTIC_TAG"
           docker pull "digiwells/dwis.blackboard.realtime:$REALTIME_TAG"
@@ -236,8 +243,8 @@ jobs:
         run: dotnet test DWIS.Blackboard.Tests.slnx -c Release --no-build --report-trx --results-directory TestResults/stack
       - name: The samples of DWIS-Blackboard-Samples run unchanged against the stack (M4.4, T-BC-1)
         run: ./compose/samples.sh
-      - name: The conformance suite against the stack (M4.5, T-MOD-1)
-        run: dotnet tools/conformance/bin/Release/net10.0/DWIS.Blackboard.Conformance.dll --endpoint opc.tcp://127.0.0.1:48030 --manifests fixtures/manifests/library --report-json TestResults/conformance/report.json --report TestResults/conformance/report.txt
+      - name: The conformance suite, run from its image, against the stack (M4.5, T-MOD-1; the image M6.7)
+        run: ./compose/conformance.sh
       - name: The SmartConnect bridge image injects and writes through the stack (M4.4, T-BC-2)
         run: ./compose/bridge.sh
       - name: Start the hub profile, the old DWIS hub and a second Blackboard joined to it (M5.3)
