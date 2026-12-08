@@ -52,6 +52,9 @@ jobs:
           # production.yaml is an override (M5.9): it is only valid on top of compose.yaml.
           echo "== compose/compose.yaml"; docker compose -f compose/compose.yaml config --quiet
           echo "== compose/compose.yaml with compose/production.yaml"; docker compose -f compose/compose.yaml -f compose/production.yaml config --quiet
+          # The deploy folder (M6.8, D-83): the production profile, and lab.yaml as an override of it.
+          echo "== deploy/compose.yaml"; docker compose -f deploy/compose.yaml config --quiet
+          echo "== deploy/compose.yaml with deploy/lab.yaml"; docker compose -f deploy/compose.yaml -f deploy/lab.yaml config --quiet
       - name: The shipped closure of the vocabulary and the units is current (M5.6, decision D-47)
         if: hashFiles('tools/closure/make-closure.py') != ''
         run: |
@@ -200,6 +203,23 @@ jobs:
           name: production-results
           path: TestResults/production
           if-no-files-found: ignore
+      - name: The deploy folder starts on its lab override with the images of this run, and the samples run against it (M6.8, D-83)
+        if: hashFiles('fuseki/Dockerfile') != ''
+        env:
+          FUSEKI_TAG: ${{ steps.fuseki.outputs.tag }}
+          VOCABULARY_TAG: ci
+          SEMANTIC_TAG: edge
+          REALTIME_TAG: edge
+        # After the production step, which stopped the test stack: the two stacks publish the same ports. The lab
+        # override because the samples' client connects without security; the production profile of the folder is
+        # checked by hand (deploy/README.md).
+        run: |
+          cd deploy
+          docker compose -f compose.yaml -f lab.yaml up -d
+          ./wait.sh -f compose.yaml -f lab.yaml
+          cd ..
+          ./compose/samples.sh
+          docker compose -f deploy/compose.yaml -f deploy/lab.yaml down -v
       - name: Fuseki and service logs on failure
         if: failure() && hashFiles('fuseki/Dockerfile') != ''
         run: |
@@ -210,9 +230,12 @@ jobs:
           docker compose -f compose/compose.yaml --profile hub logs --no-log-prefix hub | tail -40
           docker compose -f compose/compose.yaml --profile hub logs --no-log-prefix semantic-b | tail -60
           docker compose -f compose/compose.yaml --profile hub logs --no-log-prefix realtime-b | tail -60
-      - name: Stop the stack
+          docker compose -f deploy/compose.yaml -f deploy/lab.yaml logs --no-log-prefix --tail 60 vocabulary semantic realtime
+      - name: Stop the stacks
         if: always() && hashFiles('fuseki/Dockerfile') != ''
-        run: docker compose -f compose/compose.yaml --profile bridge --profile hub down -v
+        run: |
+          docker compose -f compose/compose.yaml --profile bridge --profile hub down -v
+          docker compose -f deploy/compose.yaml -f deploy/lab.yaml down -v
   models:
     name: TLC model checks
     runs-on: ubuntu-latest

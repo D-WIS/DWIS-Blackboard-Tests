@@ -3,8 +3,9 @@
 ##
 ## Get latest from `dotnet new gitignore`
 
-# dotenv files
+# dotenv files (deploy/.env is the settings file of the deploy folder, kept)
 .env
+!deploy/.env
 
 # User-specific files
 *.rsuser
@@ -491,3 +492,5 @@ models/*_TTrace_*
 compose/mqtt/certs/
 # The secrets of the production profile of the stack, made by compose/make-secrets.sh on every run of production.sh (M5.9).
 compose/secrets/
+# The operator's secrets of the deploy folder, made by deploy/make-secrets.sh (M6.8, D-83).
+deploy/secrets/
