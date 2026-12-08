@@ -1,0 +1,124 @@
+# DWIS Blackboard Rig Edition on one machine, from the published images, in the production security profile
+# (decision D-83 of the design repository, M6.8; specification section 7, Appendix E): the store, the vocabulary
+# loader, the semantic service and the real-time process. The compose file users start from; the test stack of
+# compose/ stays what it is (the bridge, the hub, a second Blackboard: test material). README.md walks through it.
+#
+#   ./make-secrets.sh --user NAME --client NAME      the operator's secrets in ./secrets (what they are: the README)
+#   docker compose up -d                             pull the images, start the store, load the vocabulary, start the processes
+#   ./wait.sh                                        exit code 0 once the real-time process serves
+#   docker compose -f compose.yaml -f lab.yaml up -d the lab profile instead: no certificates, no users, no secrets (lab.yaml)
+#
+# The images are the four of one version: DWIS_VERSION in .env (a release, 1.0.0-alpha.1, or edge, the last merge of
+# every repository); FUSEKI_TAG, VOCABULARY_TAG, SEMANTIC_TAG and REALTIME_TAG override one of them. DWIS_HOST in
+# .env is the name the machine is reached by: the endpoint the real-time process announces and a name of the
+# certificate make-secrets.sh makes.
+#
+# Published: the OPC UA endpoint 48030 on every interface of the machine (SignAndEncrypt only, a user name and password
+# from the users file or a client certificate from the trusted folder). The HTTP API, the gRPC service and the store
+# stay on the stack's network. The data lives in the volumes fuseki-databases (the store) and realtime-pki (the
+# process's own PKI); config carries the validation policy the loader copies for the semantic service.
+
+name: dwis-blackboard-rig
+
+services:
+  fuseki:
+    # The store: HTTPS from the keystore of the deployment certificate, a password on everything (its plain port 3030
+    # stays open inside the network, password-protected: Fuseki Main cannot switch it off). The datasets of
+    # specification 3.7 are in the image's configuration.
+    image: digiwells/dwis.blackboard.fuseki:${FUSEKI_TAG:-${DWIS_VERSION:-edge}}
+    command: ["--config", "/fuseki/config/dwis.ttl", "--https=/secrets/https.json", "--httpsPort=3043", "--passwd=/secrets/passwd", "--auth=basic"]
+    environment:
+      JAVA_OPTIONS: -Xmx2g -Xms512m
+    volumes:
+      - fuseki-databases:/fuseki/databases
+      - ./secrets/fuseki:/secrets:ro
+    healthcheck:
+      # The password protects $/ping too; busybox wget takes it in the URL.
+      test: ["CMD-SHELL", "wget -q -O /dev/null \"http://dwis-semantic:$$(sed 's/^[^:]*: *//' /secrets/passwd)@localhost:3030/$$/ping\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  vocabulary:
+    # One shot: loads the pinned vocabulary, the shapes, their closure and the unit and quantity individuals into the
+    # store, checks them, and copies the validation policy into the config volume the semantic service reads.
+    image: digiwells/dwis.blackboard.vocabulary:${VOCABULARY_TAG:-${DWIS_VERSION:-edge}}
+    depends_on:
+      fuseki:
+        condition: service_healthy
+    environment:
+      FUSEKI_URL: https://fuseki:3043
+      FUSEKI_CA: /secrets/deployment.crt
+      FUSEKI_USER: dwis-semantic
+      FUSEKI_PASSWORD_FILE: /secrets/store-password
+      VOCABULARY_VERSION: ${VOCABULARY_VERSION:-2026-10-14}
+      POLICY_DIR: /config
+    volumes:
+      - config:/config
+      - ./secrets:/secrets:ro
+    restart: "no"
+
+  semantic:
+    # The semantic service: TLS on both ports with the client certificate required, the store over HTTPS with the
+    # password, the providers file (who may change which provider's manifests).
+    image: digiwells/dwis.blackboard.semantic:${SEMANTIC_TAG:-${DWIS_VERSION:-edge}}
+    depends_on:
+      fuseki:
+        condition: service_healthy
+      vocabulary:
+        condition: service_completed_successfully
+    environment:
+      DWIS_PROFILE: production
+      DWIS__Store__BaseUrl: https://fuseki:3043/
+      DWIS__Store__Username: dwis-semantic
+      DWIS__Store__PasswordFile: /secrets/store-password
+      DWIS__Vocabulary__Version: ${VOCABULARY_VERSION:-2026-10-14}
+      DWIS__Validation__PolicyFile: /config/validation-policy.json
+      DWIS__Semantic__Certificate__File: /secrets/deployment.crt
+      DWIS__Semantic__Certificate__KeyFile: /secrets/deployment.key
+      DWIS__Semantic__Providers__File: /secrets/providers.json
+    volumes:
+      - config:/config:ro
+      - ./secrets:/secrets:ro
+    restart: unless-stopped
+
+  realtime:
+    # The real-time process: the OPC UA server the applications connect to, SignAndEncrypt only, the users file and
+    # the trusted client certificates, the providers file (who may write which provider's variables). It talks to the
+    # semantic service over the stack's network and waits for it. The host name is fixed: the application certificate
+    # in the realtime-pki volume names the host it was made on.
+    image: digiwells/dwis.blackboard.realtime:${REALTIME_TAG:-${DWIS_VERSION:-edge}}
+    hostname: realtime
+    depends_on:
+      semantic:
+        condition: service_started
+    environment:
+      DWIS_PROFILE: production
+      DWIS__RealTime__SemanticAddress: https://semantic:8081
+      DWIS__RealTime__EndpointUrl: opc.tcp://${DWIS_HOST:-localhost}:48030
+      DWIS__RealTime__Certificate__File: /secrets/deployment.crt
+      DWIS__RealTime__Certificate__KeyFile: /secrets/deployment.key
+      DWIS__RealTime__Users__File: /secrets/users.json
+      DWIS__RealTime__Providers__File: /secrets/providers.json
+      # The hub role (specification 6): off while the URL is empty; with it, the process joins the group and the
+      # values and manifests of this Blackboard reach the others of the group.
+      DWIS__RealTime__Hub__Url: ${DWIS_HUB_URL:-}
+      DWIS__RealTime__Hub__Group: ${DWIS_HUB_GROUP:-default}
+      DWIS__RealTime__Hub__Site: ${DWIS_HUB_SITE:-rig}
+      DWIS__RealTime__Hub__Password: ${DWIS_HUB_PASSWORD:-}
+    ports:
+      - "48030:48030"
+    volumes:
+      - realtime-pki:/app/pki
+      - ./secrets:/secrets:ro
+      # The client certificates the process trusts (DER files), nothing accepted on trust; the rest of the PKI stays
+      # in the volume.
+      - ./secrets/trusted:/app/pki/trusted/certs:ro
+    restart: unless-stopped
+
+volumes:
+  fuseki-databases:
+  realtime-pki:
+  config:

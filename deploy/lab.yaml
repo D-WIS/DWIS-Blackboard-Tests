@@ -1,0 +1,52 @@
+# The lab security profile of compose.yaml (specification 7, R-SEC-3, decision D-69), as an override: no certificates,
+# no users, no secrets folder, plain HTTP inside the stack, and every port published on this machine only (the OPC UA
+# endpoint, the HTTP API and the gRPC service of the semantic service, the store), for a developer's machine or a demo.
+# The unchanged clients and samples connect anonymously. Not for a rig.
+#
+#   docker compose -f compose.yaml -f lab.yaml up -d
+#   ../compose/samples.sh                              the samples of DWIS-Blackboard-Samples against it (from a checkout)
+#   docker compose -f compose.yaml -f lab.yaml down -v
+
+services:
+  fuseki:
+    command: ["--config", "/fuseki/config/dwis.ttl"]
+    volumes: !override
+      - fuseki-databases:/fuseki/databases
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3030/$$/ping"]
+    ports:
+      - "127.0.0.1:3030:3030"
+
+  vocabulary:
+    environment: !override
+      FUSEKI_URL: http://fuseki:3030
+      VOCABULARY_VERSION: ${VOCABULARY_VERSION:-2026-10-14}
+      POLICY_DIR: /config
+    volumes: !override
+      - config:/config
+
+  semantic:
+    environment: !override
+      DWIS_PROFILE: lab
+      DWIS__Store__BaseUrl: http://fuseki:3030/
+      DWIS__Vocabulary__Version: ${VOCABULARY_VERSION:-2026-10-14}
+      DWIS__Validation__PolicyFile: /config/validation-policy.json
+    volumes: !override
+      - config:/config:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8081"
+
+  realtime:
+    environment: !override
+      DWIS_PROFILE: lab
+      DWIS__RealTime__SemanticAddress: http://semantic:8081
+      DWIS__RealTime__EndpointUrl: opc.tcp://localhost:48030
+      DWIS__RealTime__Hub__Url: ${DWIS_HUB_URL:-}
+      DWIS__RealTime__Hub__Group: ${DWIS_HUB_GROUP:-default}
+      DWIS__RealTime__Hub__Site: ${DWIS_HUB_SITE:-rig}
+      DWIS__RealTime__Hub__Password: ${DWIS_HUB_PASSWORD:-}
+    volumes: !override
+      - realtime-pki:/app/pki
+    ports: !override
+      - "127.0.0.1:48030:48030"

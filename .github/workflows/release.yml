@@ -1,0 +1,347 @@
+name: Release
+# The release from a tag (M6.8, Tests #56; specification 10.2 and 10.3, decisions D-81 and D-83): the owner pushes a
+# tag vX.Y.Z[-alpha.N] on main, after the Contracts, Semantic and RealTime tags of the same version. This workflow
+# builds the Fuseki and vocabulary images at that commit and pushes them as digiwells/dwis.blackboard.fuseki:X.Y.Z and
+# digiwells/dwis.blackboard.vocabulary:X.Y.Z (and latest when the version has no prerelease part), scans them and
+# writes their CycloneDX SBOMs; runs every suite of the merge workflow against the tagged images (the semantic and
+# real-time images at the tag's version, the two images just pushed), the production profile included, then starts
+# the deploy folder on its lab override with the same images and runs the samples against it (the M6 demo); and
+# creates the GitHub release on the tag with the notes generated from the merged pull requests, the reports of the
+# suites and the SBOMs attached. A prerelease version (one with a "-" part, 1.0.0-alpha.1) makes a prerelease page.
+#
+# Dry runs push nothing and create no release: "Run workflow" with the three versions (this repository's, and the
+# semantic and real-time image tags the suites run against, edge by default), and every pull request that changes
+# this file (the version is then 0.0.0-pr.<run>, the two other images edge); the Fuseki and vocabulary images are then
+# built here and the suites run against them. The conformance suite runs from the build of this checkout; its image
+# comes with M6.7.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+    paths: [".github/workflows/release.yml"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to build as a dry run, 1.0.0-alpha.1 (nothing is pushed)"
+        required: true
+        type: string
+      semantic_version:
+        description: "The semantic image tag the suites run against: edge, or a version such as 1.0.0-alpha.1"
+        required: false
+        default: edge
+        type: string
+      realtime_version:
+        description: "The real-time image tag the suites run against: edge, or a version"
+        required: false
+        default: edge
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  version:
+    name: ${{ github.event_name == 'push' && 'The version, a release' || 'The version, a dry run' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      latest: ${{ steps.version.outputs.latest }}
+      semantic_tag: ${{ steps.version.outputs.semantic_tag }}
+      realtime_tag: ${{ steps.version.outputs.realtime_tag }}
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The version and the image tags
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SEMANTIC: ${{ inputs.semantic_version }}
+          INPUT_REALTIME: ${{ inputs.realtime_version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          case "$EVENT" in
+            push) version="${GITHUB_REF_NAME#v}"; semantic="$version"; realtime="$version" ;;
+            workflow_dispatch) version="${INPUT_VERSION#v}"; semantic="${INPUT_SEMANTIC:-edge}"; realtime="${INPUT_REALTIME:-edge}" ;;
+            *) version="0.0.0-pr.${RUN_NUMBER}"; semantic=edge; realtime=edge ;;
+          esac
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "'$version' is not a version: the tag is vX.Y.Z or vX.Y.Z-alpha.N (specification 10.2)"
+            exit 1
+          fi
+          case "$version" in
+            *-*) prerelease=true; latest=false ;;
+            *) prerelease=false; latest=true ;;
+          esac
+          {
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "latest=$latest"
+            echo "semantic_tag=$semantic"
+            echo "realtime_tag=$realtime"
+          } >> "$GITHUB_OUTPUT"
+          echo "version $version (prerelease $prerelease); the suites against the semantic image $semantic and the real-time image $realtime"
+          if [ "$EVENT" = push ]; then echo "a release: the two images and the release page are pushed"; else echo "a dry run: nothing is pushed"; fi
+      - name: The tag is on main
+        if: github.event_name == 'push'
+        run: |
+          git fetch --no-tags --depth=200 origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "the tag $GITHUB_REF_NAME is not on main: a release is a tag on main (specification 10.2)"; exit 1; }
+      - name: The Docker Hub secrets are there
+        if: github.event_name == 'push' && env.DOCKERHUB_USERNAME == ''
+        run: |
+          echo "DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are not set, and a release pushes the images"
+          exit 1
+
+  images:
+    name: The ${{ matrix.image }} image
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fuseki
+            context: fuseki
+            file: fuseki/Dockerfile
+            title: DWIS Blackboard Fuseki store
+            args: |
+              JENA_VERSION=6.2.0
+              ALPINE_VERSION=3.24
+          - image: vocabulary
+            context: .
+            file: vocabulary/Dockerfile
+            title: DWIS Blackboard vocabulary loader
+            args: ""
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      IMAGE: digiwells/dwis.blackboard.${{ matrix.image }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tags
+        id: tags
+        env:
+          LATEST: ${{ needs.version.outputs.latest }}
+        run: |
+          tags="$IMAGE:$VERSION"
+          if [ "$LATEST" = true ]; then tags="$tags,$IMAGE:latest"; fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "image tags $tags"
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+      - name: Build the image with the version, push it on a tag
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: ${{ github.event_name == 'push' }}
+          load: ${{ github.event_name != 'push' }}
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: ${{ matrix.args }}
+          labels: |
+            org.opencontainers.image.title=${{ matrix.title }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ env.VERSION }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: The SBOM of the image (CycloneDX)
+        # Trivy does not make the folder of its output file.
+        run: mkdir -p artifacts
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}:${{ env.VERSION }}
+          format: cyclonedx
+          output: artifacts/dwis.blackboard.${{ matrix.image }}-${{ env.VERSION }}.cdx.json
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-${{ matrix.image }}-${{ env.VERSION }}
+          path: artifacts/*.cdx.json
+          if-no-files-found: error
+
+  suites:
+    name: The suites against the tagged images
+    needs: [version, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # The stack of compose/ and the deploy folder read these: the two images of this repository at the version, the
+      # two of the code repositories at their tags.
+      FUSEKI_TAG: ${{ needs.version.outputs.version }}
+      VOCABULARY_TAG: ${{ needs.version.outputs.version }}
+      SEMANTIC_TAG: ${{ needs.version.outputs.semantic_tag }}
+      REALTIME_TAG: ${{ needs.version.outputs.realtime_tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          # 10 builds and runs everything here; 8 runs the samples of DWIS-Blackboard-Samples as published (net8.0).
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - name: Restore
+        run: dotnet restore DWIS.Blackboard.Tests.slnx
+      - name: Build
+        run: dotnet build DWIS.Blackboard.Tests.slnx -c Release --no-restore
+      - name: Test (the projects that need no stack)
+        run: dotnet test DWIS.Blackboard.Tests.slnx -c Release --no-build --report-trx --results-directory TestResults
+      - name: The images of the stack (the four at their tags on a release; the two of this repository built here on a dry run)
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            docker pull "digiwells/dwis.blackboard.fuseki:$FUSEKI_TAG"
+            docker pull "digiwells/dwis.blackboard.vocabulary:$VOCABULARY_TAG"
+          else
+            docker compose -f compose/compose.yaml build fuseki
+            docker build -f vocabulary/Dockerfile -t "digiwells/dwis.blackboard.vocabulary:$VOCABULARY_TAG" .
+          fi
+          docker pull "digiwells/dwis.blackboard.semantic:$SEMANTIC_TAG"
+          docker pull "digiwells/dwis.blackboard.realtime:$REALTIME_TAG"
+      - name: Run the checks and the demos of milestones 1 to 4 against those images (M4.4)
+        run: ./compose/smoke.sh --no-build
+      - name: The vocabulary image loads the stack's store from its own files and copies the policy (M5.11)
+        run: |
+          docker volume create vocabulary-release-config > /dev/null
+          docker run --rm --network dwis-blackboard_default -v vocabulary-release-config:/config -e POLICY_DIR=/config "digiwells/dwis.blackboard.vocabulary:$VOCABULARY_TAG" | tee vocabulary-image.log
+          grep "vocabulary and units loaded" vocabulary-image.log > /dev/null
+          docker run --rm -v vocabulary-release-config:/config curlimages/curl:8.23.0 test -s /config/validation-policy.json
+          docker volume rm vocabulary-release-config > /dev/null
+      - name: Compatibility tests against the stack (M4.4; T-BC-4, T-EP-1, T-RT-3, T-RT-4, T-RT-6)
+        env:
+          DWIS_REALTIME_ENDPOINT: opc.tcp://127.0.0.1:48030
+          DWIS_SEMANTIC_API: http://127.0.0.1:8080/api/v1
+          DWIS_COMPOSE_FILE: compose/compose.yaml
+        run: dotnet test DWIS.Blackboard.Tests.slnx -c Release --no-build --report-trx --results-directory TestResults/stack
+      - name: The samples of DWIS-Blackboard-Samples run unchanged against the stack (M4.4, T-BC-1)
+        run: ./compose/samples.sh
+      - name: The conformance suite against the stack (M4.5, T-MOD-1)
+        run: dotnet tools/conformance/bin/Release/net10.0/DWIS.Blackboard.Conformance.dll --endpoint opc.tcp://127.0.0.1:48030 --manifests fixtures/manifests/library --report-json TestResults/conformance/report.json --report TestResults/conformance/report.txt
+      - name: The SmartConnect bridge image injects and writes through the stack (M4.4, T-BC-2)
+        run: ./compose/bridge.sh
+      - name: Start the hub profile, the old DWIS hub and a second Blackboard joined to it (M5.3)
+        run: ./compose/hub.sh
+      - name: Replication tests, two Blackboards through the hub (M5.3; T-HUB-1, T-HUB-2) and a recorded Unified Automation session replayed into it (M5.4; T-HUB-3)
+        env:
+          DWIS_REALTIME_ENDPOINT: opc.tcp://127.0.0.1:48030
+          DWIS_SEMANTIC_API: http://127.0.0.1:8080/api/v1
+          DWIS_REALTIME_ENDPOINT_B: opc.tcp://127.0.0.1:48031
+          DWIS_SEMANTIC_API_B: http://127.0.0.1:8090/api/v1
+          DWIS_HUB_URL: http://127.0.0.1:8082/blackboard/applications
+          DWIS_COMPOSE_FILE: compose/compose.yaml
+        # The replication class alone: the hub replays every manifest it ever saw to a process that reconnects, so the
+        # restart test must not run with the hub role on and other tests after it.
+        run: dotnet tests/DWIS.Blackboard.Compatibility.Tests/bin/Release/net10.0/DWIS.Blackboard.Compatibility.Tests.dll -class DWIS.Blackboard.Compatibility.Tests.ReplicationTests -result-trx TestResults/stack/replication.trx
+      - name: "The production profile of the stack: T-SEC-1 to T-SEC-5 over the wire and the conformance suite with credentials (M5.9; T-SEC-3 and C-13 with the second user, M6.6)"
+        # The lab stack is stopped and its volumes removed first (a lab certificate, a store without the password); the
+        # secrets are made on the spot (compose/make-secrets.sh), the checks run from a curl container on the network.
+        run: |
+          docker compose -f compose/compose.yaml --profile bridge --profile hub down -v
+          ./compose/production.sh --no-build --down
+      - name: The deploy folder on its lab override with the same images, and the samples against it (the M6 demo, D-83)
+        # The folder users start from (deploy/README.md), on the lab override because the samples' client connects
+        # without security; its production profile is checked by hand on a fresh machine before the tags.
+        run: |
+          cd deploy
+          docker compose -f compose.yaml -f lab.yaml up -d
+          ./wait.sh -f compose.yaml -f lab.yaml
+          cd ..
+          ./compose/samples.sh
+          docker compose -f deploy/compose.yaml -f deploy/lab.yaml down -v
+      - name: Stack logs on failure
+        if: failure()
+        run: |
+          docker compose -f compose/compose.yaml logs --no-log-prefix semantic | tail -100
+          docker compose -f compose/compose.yaml logs --no-log-prefix realtime | tail -100
+          docker compose -f compose/compose.yaml --profile bridge logs --no-log-prefix bridge | tail -60
+          docker compose -f compose/compose.yaml --profile hub logs --no-log-prefix hub | tail -40
+          docker compose -f compose/compose.yaml --profile hub logs --no-log-prefix semantic-b | tail -60
+          docker compose -f compose/compose.yaml --profile hub logs --no-log-prefix realtime-b | tail -60
+          docker compose -f deploy/compose.yaml -f deploy/lab.yaml logs --no-log-prefix --tail 60 vocabulary semantic realtime
+      - name: Stop the stacks
+        if: always()
+        run: |
+          docker compose -f compose/compose.yaml --profile bridge --profile hub down -v
+          docker compose -f deploy/compose.yaml -f deploy/lab.yaml down -v
+      - name: The reports (the conformance report by itself, every result as one archive)
+        if: always()
+        run: |
+          mkdir -p artifacts
+          if [ -f TestResults/conformance/report.txt ]; then cp TestResults/conformance/report.txt "artifacts/conformance-report-$VERSION.txt"; fi
+          if [ -f TestResults/conformance/report.json ]; then cp TestResults/conformance/report.json "artifacts/conformance-report-$VERSION.json"; fi
+          if [ -d TestResults ]; then (cd TestResults && zip -qr "../artifacts/test-reports-$VERSION.zip" .); fi
+          ls -l artifacts
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports-${{ env.VERSION }}
+          path: artifacts
+          retention-days: 90
+          if-no-files-found: ignore
+
+  release:
+    name: The GitHub release
+    needs: [version, images, suites]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # the release page and its assets
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The SBOMs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: sbom-*
+          path: artifacts
+          merge-multiple: true
+      - name: The reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: reports-*
+          path: artifacts
+          merge-multiple: true
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          if [ "$PRERELEASE" = true ]; then flags="--prerelease"; fi
+          ls -l artifacts
+          gh release create "$GITHUB_REF_NAME" artifacts/* --verify-tag --title "Tests $VERSION" --generate-notes $flags
+
+  dry-run:
+    name: Dry run done
+    needs: [version, images, suites]
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - run: echo "dry run of version $VERSION done, the two images built and scanned, their SBOMs written, the suites green against them and the deploy folder started; nothing pushed, no release created"
