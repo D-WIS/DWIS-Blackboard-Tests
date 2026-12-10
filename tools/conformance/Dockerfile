@@ -17,6 +17,10 @@ RUN dotnet publish tools/conformance/DWIS.Blackboard.Conformance.csproj -c Relea
 # The plain runtime image, not the ASP.NET one: the suite is an OPC UA client. It keeps ICU: the OPC Foundation
 # stack builds its resource texts with named cultures and fails to start in invariant mode.
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS runtime
+# The base image's Ubuntu packages brought up to date at build time, so that a fix Ubuntu published after the base
+# image was made is in: the scan (Trivy, CRITICAL and HIGH with a fix) blocks the merge and the release otherwise, as
+# it did on 9 and 10 December 2026 with CVE-2026-136270 in glibc (note 110 of the design repository).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app .
 # Where a run mounts what it brings: a folder of manifests (--manifests /manifests), the credentials of a production
