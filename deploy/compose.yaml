@@ -13,12 +13,13 @@
 # .env is the name the machine is reached by: the endpoint the real-time process announces and a name of the
 # certificate make-secrets.sh makes.
 #
-# Published: the OPC UA endpoint 48030 on every interface of the machine (SignAndEncrypt only, a user name and password
-# from the users file or a client certificate from the trusted folder). The HTTP API, the gRPC service and the store
+# Published: the OPC UA endpoint (DWIS_PORT, 48030) on every interface of the machine (SignAndEncrypt only, a user name
+# and password from the users file or a client certificate from the trusted folder). Several Blackboards on one machine:
+# one copy of this folder each, with its own COMPOSE_PROJECT_NAME and DWIS_PORT in .env (decision D-87). The HTTP API, the gRPC service and the store
 # stay on the stack's network. The data lives in the volumes fuseki-databases (the store) and realtime-pki (the
 # process's own PKI); config carries the validation policy the loader copies for the semantic service.
 
-name: dwis-blackboard-rig
+name: dwis-blackboard-rig # the default; COMPOSE_PROJECT_NAME in .env wins
 
 services:
   fuseki:
@@ -97,7 +98,7 @@ services:
     environment:
       DWIS_PROFILE: production
       DWIS__RealTime__SemanticAddress: https://semantic:8081
-      DWIS__RealTime__EndpointUrl: opc.tcp://${DWIS_HOST:-localhost}:48030
+      DWIS__RealTime__EndpointUrl: opc.tcp://${DWIS_HOST:-localhost}:${DWIS_PORT:-48030}
       DWIS__RealTime__Certificate__File: /secrets/deployment.crt
       DWIS__RealTime__Certificate__KeyFile: /secrets/deployment.key
       DWIS__RealTime__Users__File: /secrets/users.json
@@ -109,7 +110,7 @@ services:
       DWIS__RealTime__Hub__Site: ${DWIS_HUB_SITE:-rig}
       DWIS__RealTime__Hub__Password: ${DWIS_HUB_PASSWORD:-}
     ports:
-      - "48030:48030"
+      - "${DWIS_PORT:-48030}:${DWIS_PORT:-48030}"
     volumes:
       - realtime-pki:/app/pki
       - ./secrets:/secrets:ro

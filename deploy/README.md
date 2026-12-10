@@ -13,7 +13,7 @@ git clone --branch v1.0.0-alpha.1 --depth 1 https://github.com/D-WIS/DWIS-Blackb
 cd DWIS-Blackboard-Tests/deploy
 ```
 
-`.env` holds the settings. `DWIS_VERSION` is the version of the four images: a release (`1.0.0-alpha.1`: the Contracts, Semantic, RealTime and Tests repositories are tagged together, so the four images of one version belong together) or `edge`, the last merge of every repository. `DWIS_HOST` is the name this machine is reached by: the real-time process announces `opc.tcp://DWIS_HOST:48030` as its endpoint and the certificate carries that name, so a client elsewhere connects with the same name. Leave `localhost` for a machine whose clients run on it. The hub settings are for section 6.
+`.env` holds the settings. `DWIS_VERSION` is the version of the four images: a release (`1.0.0-alpha.1`: the Contracts, Semantic, RealTime and Tests repositories are tagged together, so the four images of one version belong together) or `edge`, the last merge of every repository. `DWIS_HOST` is the name this machine is reached by: the real-time process announces `opc.tcp://DWIS_HOST:DWIS_PORT` as its endpoint and the certificate carries that name, so a client elsewhere connects with the same name. Leave `localhost` for a machine whose clients run on it. The hub settings are for section 6.
 
 ## 2. Make the secrets
 
@@ -47,17 +47,17 @@ docker compose up -d
 
 A process that refuses to start says why in its log: a missing file, a certificate that does not name its host, a providers file that is not one. Fix the secrets and `docker compose up -d` again.
 
-Nothing is published but the OPC UA endpoint, on every interface of the machine. To keep it on the machine, write `"127.0.0.1:48030:48030"` in `compose.yaml`, or firewall the port. The HTTP API (8080) and the gRPC service (8081) of the semantic service and the store (3030, 3043) stay on the stack's network; a tool that needs them runs on that network (`docker run --network dwis-blackboard-rig_default …`).
+Nothing is published but the OPC UA endpoint (`DWIS_PORT`, 48030), on every interface of the machine. To keep it on the machine, write `"127.0.0.1:${DWIS_PORT:-48030}:${DWIS_PORT:-48030}"` in `compose.yaml`, or firewall the port. The HTTP API (8080) and the gRPC service (8081) of the semantic service and the store (3030, 3043) stay on the stack's network; a tool that needs them runs on that network (`docker run --network dwis-blackboard-rig_default …`).
 
 ## 4. Connect
 
-An application connects to `opc.tcp://DWIS_HOST:48030` over the `SignAndEncrypt` endpoint with its own application certificate (trusted, section 2) and a user name and password from the users file, and finds the `DDHubServer` object by its browse name as on the old server. The unchanged C# client 2.2.56 connects anonymously without security and cannot: it needs the lab profile (section 7) until the client release with credentials.
+An application connects to `opc.tcp://DWIS_HOST:DWIS_PORT` (48030 unless `.env` says otherwise) over the `SignAndEncrypt` endpoint with its own application certificate (trusted, section 2) and a user name and password from the users file, and finds the `DDHubServer` object by its browse name as on the old server. The unchanged C# client 2.2.56 connects anonymously without security and cannot: it needs the lab profile (section 7) until the client release with credentials.
 
 The check that everything is in place is the conformance suite of this repository, from its image at the same version (M6.7; `tools/conformance/README.md` says more), on the deployment's own network so that the process is `realtime`:
 
 ```bash
 docker run --rm --network dwis-blackboard-rig_default -v "$PWD/secrets:/secrets:ro" \
-  digiwells/dwis.blackboard.conformance:${DWIS_VERSION:-edge} --endpoint opc.tcp://realtime:48030 \
+  digiwells/dwis.blackboard.conformance:${DWIS_VERSION:-edge} --endpoint opc.tcp://realtime:${DWIS_PORT:-48030} \
   --certificate /secrets/clients/tools.crt --key /secrets/clients/tools.key --trust /secrets/deployment.crt \
   --user operator --password-file /secrets/operator-password
 ```
@@ -97,9 +97,13 @@ docker compose -f compose.yaml -f lab.yaml up -d
 ./wait.sh -f compose.yaml -f lab.yaml
 ```
 
-The same stack without security (specification 7, decision D-69): no secrets folder, a `None` endpoint with anonymous users, plain HTTP inside, and every port published on this machine only (48030, 8080 and 8081 for the semantic service's HTTP API and gRPC service, 3030 for the store). For a developer's machine or a demo, not for a rig. The three samples of [DWIS-Blackboard-Samples](https://github.com/D-WIS/DWIS-Blackboard-Samples) run unchanged against it (`../compose/samples.sh` from a checkout, with `dotnet` 8 and 10), and so does any client of the old server. Stop it with `down -v` before starting the production profile: the volumes hold a lab certificate and a store without the password.
+The same stack without security (specification 7, decision D-69): no secrets folder, a `None` endpoint with anonymous users, plain HTTP inside, and every port published on this machine only (48030, 8080 and 8081 for the semantic service's HTTP API and gRPC service, 3030 for the store; `DWIS_PORT`, `DWIS_API_PORT`, `DWIS_GRPC_PORT` and `DWIS_STORE_PORT` in `.env` move them). For a developer's machine or a demo, not for a rig. `DWIS_BIND=0.0.0.0` in `.env` publishes the ports on every interface: a Blackboard that accepts any participant, with no security at all (decision D-89 of the design repository). The three samples of [DWIS-Blackboard-Samples](https://github.com/D-WIS/DWIS-Blackboard-Samples) run unchanged against it (`../compose/samples.sh` from a checkout, with `dotnet` 8 and 10), and so does any client of the old server. Stop it with `down -v` before starting the production profile: the volumes hold a lab certificate and a store without the password.
 
-## 8. Updating and stopping
+## 8. Several Blackboards on one machine
+
+A Blackboard is one compose project: its four containers, its network and its volumes carry the project name. For a second one, copy this folder (without `secrets/`) and give the copy its own `COMPOSE_PROJECT_NAME` and `DWIS_PORT` in `.env` (and, for a lab, `DWIS_API_PORT`, `DWIS_GRPC_PORT` and `DWIS_STORE_PORT`); then make its secrets and start it from that folder as above (decision D-87 of the design repository). The two share nothing: the names of the containers, the network and the volumes are `NAME-realtime-1`, `NAME_default`, `NAME_fuseki-databases`. A tool run on a Blackboard's network names that network (`--network NAME_default`) and that port. The old server's Blackboards of the DWIS-Docker app live next to them on their own ports.
+
+## 9. Updating and stopping
 
 A new version: change `DWIS_VERSION` in `.env`, then `docker compose pull && docker compose up -d`. The store's data stays in the volume `dwis-blackboard-rig_fuseki-databases`, the process's PKI (its own certificate store, the trusted folder apart) in `dwis-blackboard-rig_realtime-pki`. `docker compose down` stops everything and keeps the volumes; `down -v` removes them too (the store's manifests with them: a new start is an empty Blackboard, and the processes create the folders and variables of the manifests injected again).
 
