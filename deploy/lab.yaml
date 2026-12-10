@@ -1,7 +1,8 @@
 # The lab security profile of compose.yaml (specification 7, R-SEC-3, decision D-69), as an override: no certificates,
 # no users, no secrets folder, plain HTTP inside the stack, and every port published on this machine only (the OPC UA
 # endpoint, the HTTP API and the gRPC service of the semantic service, the store), for a developer's machine or a demo.
-# The unchanged clients and samples connect anonymously. Not for a rig.
+# The unchanged clients and samples connect anonymously. Not for a rig. DWIS_BIND=0.0.0.0 in .env publishes the ports
+# on every interface: a Blackboard that accepts any participant, with no security at all (decision D-89).
 #
 #   docker compose -f compose.yaml -f lab.yaml up -d
 #   ../compose/samples.sh                              the samples of DWIS-Blackboard-Samples against it (from a checkout)
@@ -15,7 +16,7 @@ services:
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3030/$$/ping"]
     ports:
-      - "127.0.0.1:3030:3030"
+      - "${DWIS_BIND:-127.0.0.1}:${DWIS_STORE_PORT:-3030}:3030"
 
   vocabulary:
     environment: !override
@@ -34,14 +35,14 @@ services:
     volumes: !override
       - config:/config:ro
     ports:
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:8081:8081"
+      - "${DWIS_BIND:-127.0.0.1}:${DWIS_API_PORT:-8080}:8080"
+      - "${DWIS_BIND:-127.0.0.1}:${DWIS_GRPC_PORT:-8081}:8081"
 
   realtime:
     environment: !override
       DWIS_PROFILE: lab
       DWIS__RealTime__SemanticAddress: http://semantic:8081
-      DWIS__RealTime__EndpointUrl: opc.tcp://localhost:48030
+      DWIS__RealTime__EndpointUrl: opc.tcp://${DWIS_HOST:-localhost}:${DWIS_PORT:-48030}
       DWIS__RealTime__Hub__Url: ${DWIS_HUB_URL:-}
       DWIS__RealTime__Hub__Group: ${DWIS_HUB_GROUP:-default}
       DWIS__RealTime__Hub__Site: ${DWIS_HUB_SITE:-rig}
@@ -49,4 +50,4 @@ services:
     volumes: !override
       - realtime-pki:/app/pki
     ports: !override
-      - "127.0.0.1:48030:48030"
+      - "${DWIS_BIND:-127.0.0.1}:${DWIS_PORT:-48030}:${DWIS_PORT:-48030}"
