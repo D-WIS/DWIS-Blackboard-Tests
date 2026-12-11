@@ -21,6 +21,7 @@
   <ItemGroup>
     <!-- The package ships a copy of the client's configuration file as content; the consumer console's copy is used instead. -->
     <PackageReference Include="DWIS.Client.ReferenceImplementation.OPCFoundation" Version="2.2.56" ExcludeAssets="contentFiles" />
+    <PackageReference Include="MessagePack" Version="2.5.307" />
     <PackageReference Include="xunit.v3" Version="4.0.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
