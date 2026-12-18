@@ -17,7 +17,7 @@
   <ItemGroup>
     <!-- The package ships a copy of the client's configuration file as content; this project carries its own
          (config/, with certificate stores a CI runner can write), so the package's copy is left out. -->
-    <PackageReference Include="DWIS.Client.ReferenceImplementation.OPCFoundation" Version="2.2.56" ExcludeAssets="contentFiles" />
+    <PackageReference Include="DWIS.Client.ReferenceImplementation.OPCFoundation" Version="2.2.58" ExcludeAssets="contentFiles" />
   </ItemGroup>
 
   <ItemGroup>
