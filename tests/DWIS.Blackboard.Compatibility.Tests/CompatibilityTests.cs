@@ -6,7 +6,8 @@ using Opc.Ua;
 namespace DWIS.Blackboard.Compatibility.Tests;
 
 /// <summary>
-/// The compatibility rows of the test plan (G.2) that a running stack answers: T-BC-4, T-EP-1, T-RT-3 and T-RT-4.
+/// The compatibility rows of the test plan (G.2) that a running stack answers: T-BC-4, T-EP-1, T-RT-3, T-RT-4, and T-QR-5
+/// (a registered query with ORDER BY, decision D-92).
 /// Each test injects a manifest of its own provider through the old client and removes it at the end, so that the
 /// stack is left as found (the smoke's manifests stay).
 /// </summary>
@@ -209,6 +210,86 @@ public sealed class CompatibilityTests(StackFixture stack)
             stack.Delete(manifest).Should().BeTrue();
         }
     }
+
+    [Fact]
+    public void T_QR_5_A_registered_query_with_ORDER_BY_pushes_a_diff_with_the_full_order_when_only_the_order_changes()
+    {
+        // Decision D-92, the port of the old server's pull request 12: the same rows in another order is a change for a
+        // query with an ORDER BY. The old client 2.2.56 registers the query and gets a notification as before (its DTO
+        // predates the Ordered field, so it sees an empty diff); the JSON on the diff variable, read here as any client
+        // reads it, carries Ordered with all the rows in the new order, and nothing else changed in its shape.
+        Assert.SkipWhen(StackFixture.NoStack, StackFixture.NoStackReason);
+        const string provider = "CompatOrdered";
+        var manifest = OrderedManifest(provider, swapped: false);
+        stack.Client.Inject(manifest).Success.Should().BeTrue();
+        try
+        {
+            var consumer = StackFixture.Connect();
+            var query = $"PREFIX ddhub: <http://ddhub.no/> SELECT ?point WHERE {{ ?point ddhub:HasDynamicValue ?signal . FILTER (CONTAINS(STR(?point), \"/{provider}/\")) }} ORDER BY ?signal";
+            var notifications = new List<QueryResultsDiff>();
+            void OnDiff(QueryResultsDiff diff) { lock (notifications) { notifications.Add(diff); } }
+            var (diffJson, _) = consumer.RegisterQuery(query, OnDiff);
+
+            // The registration: both rows, best signal first, with the bytes of before (no Ordered in a snapshot).
+            var registration = QueryResultsDiff.FromJsonString(diffJson);
+            registration.Added.Select(r => r.Items[0].ID).Should().Equal(["P1", "P2"], "ordered by the signal: SPP before WOB");
+            diffJson.Should().NotContain("\"Ordered\"", "a snapshot has the bytes of before");
+            var diffNode = NodeId.Parse(registration.QueryResultID);
+            var session = stack.Session;
+
+            // The update swaps the signals of the two points: the same two rows, the other order.
+            stack.Client.Inject(OrderedManifest(provider, swapped: true)).Success.Should().BeTrue();
+
+            string? pushed = null;
+            StackFixture.Eventually(() =>
+            {
+                pushed = session.ReadValue(diffNode).Value as string;
+                return pushed is not null && pushed.Contains("\"Ordered\"", StringComparison.Ordinal);
+            }, TimeSpan.FromSeconds(30)).Should().BeTrue("the change of order must reach the diff variable; last value: {0}", pushed);
+            using var document = System.Text.Json.JsonDocument.Parse(pushed!);
+            var root = document.RootElement;
+            root.EnumerateObject().Select(p => p.Name).Should().Equal("QueryID", "QueryResultID", "Added", "Removed", "Ordered");
+            root.GetProperty("Added").GetArrayLength().Should().Be(0, "no row came");
+            root.GetProperty("Removed").GetArrayLength().Should().Be(0, "no row went");
+            root.GetProperty("Ordered").EnumerateArray().Select(r => r.GetProperty("Items")[0].GetProperty("ID").GetString()).Should().Equal(["P2", "P1"], "the full order, as the old server's pull request 12 sends it");
+            root.GetProperty("Ordered")[0].GetProperty("Items")[0].GetProperty("NameSpace").GetString().Should().Be($"http://ddhub.no/{provider}/");
+
+            // The unchanged old client got the notification too, and nothing else: its DTO leaves the new field out.
+            StackFixture.Eventually(() => { lock (notifications) { return notifications.Count >= 1; } }, TimeSpan.FromSeconds(10)).Should().BeTrue("the client's callback fires on the pushed diff");
+            lock (notifications)
+            {
+                notifications.Should().AllSatisfy(d => { d.Added.Should().BeEmpty(); d.Removed.Should().BeEmpty(); });
+            }
+        }
+        finally
+        {
+            stack.Delete(manifest).Should().BeTrue();
+        }
+    }
+
+    /// <summary>
+    /// Two data points, each with its own signal; the second call swaps the signals, so a query ordered by the signal
+    /// answers the same two rows in the other order.
+    /// </summary>
+    private static ManifestFile OrderedManifest(string provider, bool swapped) => ManifestFile.FromJsonString($$"""
+        {
+          "ManifestName": "Compatibility order",
+          "Provider": { "Name": "{{provider}}", "Company": "D-WIS" },
+          "InjectionInformation": { "InjectedNodesNamespaceAlias": "nodes", "ProvidedVariablesNamespaceAlias": "pv", "InjectedVariablesNamespaceAlias": "variables" },
+          "ProvidedVariables": [
+            { "VariableID": "SPP", "DataType": "double", "Rank": 0, "InitialValue": "12.5" },
+            { "VariableID": "WOB", "DataType": "double", "Rank": 0, "InitialValue": "3" }
+          ],
+          "InjectedNodes": [
+            { "UniqueName": "P1", "BrowseName": "P1", "DisplayName": "P1", "TypeDictionaryURI": "DrillingDataPoint" },
+            { "UniqueName": "P2", "BrowseName": "P2", "DisplayName": "P2", "TypeDictionaryURI": "DrillingDataPoint" }
+          ],
+          "InjectedReferences": [
+            { "Subject": { "NameSpace": "nodes", "ID": "P1" }, "VerbURI": "http://ddhub.no/HasDynamicValue", "Object": { "NameSpace": "pv", "ID": "{{(swapped ? "WOB" : "SPP")}}" } },
+            { "Subject": { "NameSpace": "nodes", "ID": "P2" }, "VerbURI": "http://ddhub.no/HasDynamicValue", "Object": { "NameSpace": "pv", "ID": "{{(swapped ? "SPP" : "WOB")}}" } }
+          ]
+        }
+        """);
 
     private static string WithoutKnownDifferences(string injectionResult)
     {
