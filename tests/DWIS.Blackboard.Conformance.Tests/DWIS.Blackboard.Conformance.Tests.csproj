@@ -17,8 +17,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../../tools/conformance/DWIS.Blackboard.Conformance.csproj" />
-    <PackageReference Include="xunit.v3" Version="4.0.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
     <PackageReference Include="FluentAssertions" Version="7.2.2" />
   </ItemGroup>

@@ -20,14 +20,15 @@
 
   <ItemGroup>
     <!-- The package ships a copy of the client's configuration file as content; the consumer console's copy is used instead. -->
-    <PackageReference Include="DWIS.Client.ReferenceImplementation.OPCFoundation" Version="2.2.56" ExcludeAssets="contentFiles" />
-    <PackageReference Include="xunit.v3" Version="4.0.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageReference Include="DWIS.Client.ReferenceImplementation.OPCFoundation" Version="2.2.58" ExcludeAssets="contentFiles" />
+    <PackageReference Include="MessagePack" Version="2.5.307" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
     <PackageReference Include="FluentAssertions" Version="7.2.2" />
     <!-- The player of a recorded hub session (M5.4, T-HUB-3): the old hub speaks SignalR with MessagePack; the recorder's files are MessagePack too (brought by the protocol package). -->
-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.15" />
-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
