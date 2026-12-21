@@ -180,7 +180,7 @@ static int Consume(IOPCUADWISClient client, List<string> queries, int untilValue
     }
 
     // 2. Register the first query: the answer is the current rows as a diff and the diff variable to watch.
-    var (diffJson, _) = client.RegisterQuery(queries[0], diff => Console.WriteLine($"diff +{diff.Added.Count} -{diff.Removed.Count}"));
+    var (diffJson, _) = client.RegisterQuery(queries[0], diff => Console.WriteLine($"diff +{diff.Added.Count} -{diff.Removed.Count}{(diff.Ordered is null ? "" : $", new order of {diff.Ordered.Count} rows")}"));
     var registration = string.IsNullOrEmpty(diffJson) ? null : QueryResultsDiff.FromJsonString(diffJson);
     if (registration is null)
     {
