@@ -266,16 +266,31 @@ jobs:
         run: |
           docker compose -f compose/compose.yaml --profile bridge --profile hub down -v
           ./compose/production.sh --no-build --down
-      - name: The deploy folder on its lab override with the same images, and the samples against it (the M6 demo, D-83)
-        # The folder users start from (deploy/README.md), on the lab override because the samples' client connects
-        # without security; its production profile is checked by hand on a fresh machine before the tags.
+      - name: The zip of the deploy folder a user downloads from the release page (D-95)
         run: |
-          cd deploy
+          ./deploy/package.sh "$VERSION" deploy-package
+          unzip -q "deploy-package/dwis-blackboard-rig-$VERSION.zip" -d deploy-unpacked
+          ls -la "deploy-unpacked/dwis-blackboard-rig-$VERSION"
+          grep -x "DWIS_VERSION=$VERSION" "deploy-unpacked/dwis-blackboard-rig-$VERSION/.env"
+      - name: The unpacked zip on its lab override with the same images, and the samples against it (the M6 demo, D-83, D-95)
+        # What users start from (deploy/README.md), taken from the zip so that what is attached to the release is what
+        # ran here; on the lab override because the samples' client connects without security; its production profile
+        # is checked by hand on a fresh machine before the tags. The project name is the one of deploy/.env, so the
+        # stop steps below work from the checkout.
+        run: |
+          cd "deploy-unpacked/dwis-blackboard-rig-$VERSION"
           docker compose -f compose.yaml -f lab.yaml up -d
           ./wait.sh -f compose.yaml -f lab.yaml
-          cd ..
+          cd "$GITHUB_WORKSPACE"
           ./compose/samples.sh
           docker compose -f deploy/compose.yaml -f deploy/lab.yaml down -v
+      - name: Upload the zip of the deploy folder
+        uses: actions/upload-artifact@v7
+        with:
+          name: deploy-${{ env.VERSION }}
+          path: deploy-package/*.zip
+          retention-days: 90
+          if-no-files-found: error
       - name: Stack logs on failure
         if: failure()
         run: |
@@ -333,6 +348,12 @@ jobs:
           pattern: reports-*
           path: artifacts
           merge-multiple: true
+      - name: The zip of the deploy folder (D-95)
+        uses: actions/download-artifact@v8
+        with:
+          pattern: deploy-*
+          path: artifacts
+          merge-multiple: true
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -351,4 +372,4 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - run: echo "dry run of version $VERSION done, the two images built and scanned, their SBOMs written, the suites green against them and the deploy folder started; nothing pushed, no release created"
+      - run: echo "dry run of version $VERSION done, the two images built and scanned, their SBOMs written, the suites green against them, the deploy folder packed as a zip and started from it; nothing pushed, no release created"

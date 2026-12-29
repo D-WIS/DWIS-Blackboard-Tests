@@ -6,7 +6,9 @@ What you need: Docker with the compose plugin (Docker Desktop, or Docker Engine 
 
 ## 1. Get the folder and pick the version
 
-Clone the repository at a release tag, or download this folder from the release page:
+From the first release after 1.0.0-alpha.1, download `dwis-blackboard-rig-VERSION.zip` from the [release page](https://github.com/D-WIS/DWIS-Blackboard-Tests/releases) and unpack it (decision D-95): it holds this folder with `DWIS_VERSION` already set, and it is the folder the release workflow started before it attached it. `package.sh VERSION` makes the same zip from a checkout.
+
+For 1.0.0-alpha.1, or to follow `main`, clone the repository:
 
 ```bash
 git clone --branch v1.0.0-alpha.1 --depth 1 https://github.com/D-WIS/DWIS-Blackboard-Tests
